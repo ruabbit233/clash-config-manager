@@ -242,6 +242,48 @@ tr.is-hidden {
   gap: var(--space-3);
 }
 
+.skeleton-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.skeleton-stat-card {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.skeleton-stat-value {
+  height: 22px;
+  width: 64%;
+  border-radius: var(--radius-sm);
+}
+
+.skeleton-tabs-bar {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-1);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.skeleton-tab-pill {
+  width: 108px;
+  height: 32px;
+  border-radius: var(--radius);
+}
+
+.skeleton-preset-card {
+  height: 82px;
+  border-radius: var(--radius-md);
+  width: 100%;
+}
+
 .skeleton-title {
   width: 160px;
   height: 16px;
@@ -333,6 +375,10 @@ tr.is-hidden {
 }
 
 @media (max-width: 768px) {
+  .skeleton-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .skeleton-rules-grid,
   .skeleton-rules-grid-two {
     grid-template-columns: 1fr;

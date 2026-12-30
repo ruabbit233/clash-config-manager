@@ -51,3 +51,11 @@ export const iconUpload = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M1
 export const iconDuplicate = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M4 13H3.5A1.5 1.5 0 012 11.5v-8A1.5 1.5 0 013.5 2h8A1.5 1.5 0 0113 3.5V4"/></svg>`
 
 export const iconQr = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="3" y="3" width="5.5" height="5.5" rx="0.8"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="0.8"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="0.8"/><path d="M11.5 11.5h2v2h-2zM15 11.5h2M11.5 15h2v2M15 15h2v2h-2"/></svg>`
+
+export const iconLayers = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M10 2.5L2.5 6.5 10 10.5l7.5-4L10 2.5z"/><path d="M2.5 10l7.5 4 7.5-4M2.5 13.5l7.5 4 7.5-4"/></svg>`
+
+export const iconFilter = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M3 4h14l-5.5 6.5V15l-3 1.5v-6L3 4z"/></svg>`
+
+export const iconCpu = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="5" y="5" width="10" height="10" rx="1.5"/><rect x="8" y="8" width="4" height="4" rx="0.5"/><path d="M8 2.5V5M12 2.5V5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5"/></svg>`
+
+export const iconGlobe = `<svg viewBox="0 0 20 20" fill="none" ${s}><circle cx="10" cy="10" r="7.5"/><path d="M2.5 10h15M10 2.5c2 2.2 3 4.8 3 7.5s-1 5.3-3 7.5c-2-2.2-3-4.8-3-7.5s1-5.3 3-7.5z"/></svg>`

@@ -9,6 +9,7 @@ import {
 } from '@shared/schema'
 import type {
   CustomRule,
+  RuleAction,
   RuleScope,
   RuleSetMode,
   SingboxDnsStrategy,
@@ -16,15 +17,33 @@ import type {
   SubscriptionConfig,
 } from '@shared/types'
 import { ApiClient, ApiError } from './api'
-import { createCustomRulesEditor, showBulkRuleModal } from './customRulesEditor'
+import {
+  createCustomRulesEditor,
+  showBulkRuleModal,
+  type CustomRulesFilterState,
+} from './customRulesEditor'
 import { getElementById } from './dom'
 import { t } from './i18n'
-import { iconEye, iconPlus, iconRefresh, iconSave, iconTrash, iconUpload } from './icons'
+import {
+  iconCpu,
+  iconEye,
+  iconFilter,
+  iconGlobe,
+  iconLayers,
+  iconPlus,
+  iconRefresh,
+  iconSave,
+  iconSearch,
+  iconTrash,
+  iconUpload,
+} from './icons'
 import { createLoadErrorCard, renderLoadingBar, renderRulesSkeleton } from './loading'
 import { showConfirm, showPrompt } from './modal'
 import type { Page } from './page'
 import { showPreviewModal } from './previewModal'
 import { showToast } from './toast'
+
+type RulesTab = 'general' | 'custom' | 'clash' | 'singbox'
 
 const CUSTOM_MIRROR_VALUE = '__custom__'
 
@@ -37,6 +56,106 @@ const linesToArray = (text: string): string[] =>
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 
+const renderSwitch = (id: string, compact = false): string => `
+  <span class="switch-control${compact ? ' switch-control--sm' : ''}">
+    <input id="${id}" type="checkbox" />
+    <span class="switch-track"><span class="switch-thumb"></span></span>
+  </span>
+`
+
+const renderToggleRow = (id: string, title: string, desc: string): string => `
+  <label class="setting-toggle-row" for="${id}">
+    <div class="setting-toggle-info">
+      <span class="setting-toggle-title">${title}</span>
+      <span class="setting-toggle-desc">${desc}</span>
+    </div>
+    ${renderSwitch(id)}
+  </label>
+`
+
+interface PresetCardMeta {
+  id: string
+  action: 'DIRECT' | 'PROXY' | 'REJECT'
+  modeTag: string
+  title: string
+  desc: string
+  offlineDependent?: boolean
+}
+
+const renderPresetCard = (meta: PresetCardMeta): string => {
+  const actionClass = meta.action.toLowerCase()
+  return `
+    <label class="preset-card" for="${meta.id}" data-preset-card="${meta.id}">
+      <div class="preset-card-top">
+        <div class="preset-card-badges">
+          <span class="action-pill action-pill--${actionClass}">${meta.action}</span>
+          <span class="mode-micro-tag">${meta.modeTag}</span>
+          ${
+            meta.offlineDependent
+              ? `<span class="preset-offline-note">${t.rules.presetOfflineBadge}</span>`
+              : ''
+          }
+        </div>
+        ${renderSwitch(meta.id, true)}
+      </div>
+      <div class="preset-card-title">${meta.title}</div>
+      <div class="preset-card-desc">${meta.desc}</div>
+    </label>
+  `
+}
+
+const QUICK_TEMPLATES: ReadonlyArray<{
+  key: string
+  label: string
+  rule: Omit<CustomRule, 'id' | 'enabled'>
+}> = [
+  {
+    key: 'edu',
+    label: t.rules.quickTplEdu,
+    rule: {
+      scope: 'all',
+      type: 'DOMAIN-SUFFIX',
+      value: 'edu.cn',
+      action: 'DIRECT',
+      comment: '校园网直连',
+    },
+  },
+  {
+    key: 'quic',
+    label: t.rules.quickTplQuic,
+    rule: {
+      scope: 'singbox',
+      type: 'PROTOCOL',
+      value: 'quic',
+      action: 'REJECT',
+      comment: '拦截 QUIC',
+    },
+  },
+  {
+    key: 'lan',
+    label: t.rules.quickTplLan,
+    rule: {
+      scope: 'all',
+      type: 'IP-CIDR',
+      value: '192.168.0.0/16',
+      action: 'DIRECT',
+      noResolve: true,
+      comment: '局域网段',
+    },
+  },
+  {
+    key: 'proxy',
+    label: t.rules.quickTplProxy,
+    rule: {
+      scope: 'all',
+      type: 'DOMAIN-SUFFIX',
+      value: 'example.com',
+      action: 'PROXY',
+      comment: '指定代理域名',
+    },
+  },
+]
+
 export function createRulesPage(): Page {
   let dirty = false
   let unmounted = false
@@ -48,6 +167,70 @@ export function createRulesPage(): Page {
       unmounted = false
       let loadSeq = 0
       let currentConfig: SubscriptionConfig | null = null
+      let activeTab: RulesTab = 'general'
+
+      const presetCards: PresetCardMeta[] = [
+        {
+          id: 'preset-private',
+          action: 'DIRECT',
+          modeTag: t.rules.presetInlineTag,
+          title: t.rules.presetPrivateTitle,
+          desc: t.rules.presetPrivateDesc,
+        },
+        {
+          id: 'preset-ai',
+          action: 'PROXY',
+          modeTag: t.rules.presetInlineTag,
+          title: t.rules.presetAiTitle,
+          desc: t.rules.presetAiDesc,
+        },
+        {
+          id: 'preset-reject-ads',
+          action: 'REJECT',
+          modeTag: t.rules.presetRulesetTag,
+          title: t.rules.presetRejectAdsTitle,
+          desc: t.rules.presetRejectAdsDesc,
+          offlineDependent: true,
+        },
+        {
+          id: 'preset-apple',
+          action: 'DIRECT',
+          modeTag: t.rules.presetRulesetTag,
+          title: t.rules.presetAppleTitle,
+          desc: t.rules.presetAppleDesc,
+          offlineDependent: true,
+        },
+        {
+          id: 'preset-cn-direct',
+          action: 'DIRECT',
+          modeTag: t.rules.presetDualTag,
+          title: t.rules.presetCnDirectTitle,
+          desc: t.rules.presetCnDirectDesc,
+        },
+        {
+          id: 'preset-proxy-domains',
+          action: 'PROXY',
+          modeTag: t.rules.presetRulesetTag,
+          title: t.rules.presetProxyDomainsTitle,
+          desc: t.rules.presetProxyDomainsDesc,
+          offlineDependent: true,
+        },
+        {
+          id: 'preset-telegram',
+          action: 'PROXY',
+          modeTag: t.rules.presetRulesetTag,
+          title: t.rules.presetTelegramTitle,
+          desc: t.rules.presetTelegramDesc,
+          offlineDependent: true,
+        },
+        {
+          id: 'preset-cn-ip',
+          action: 'DIRECT',
+          modeTag: t.rules.presetDualTag,
+          title: t.rules.presetCnIpTitle,
+          desc: t.rules.presetCnIpDesc,
+        },
+      ]
 
       container.innerHTML = `
         <div class="rules-page">
@@ -66,179 +249,349 @@ export function createRulesPage(): Page {
           <div id="rules-loading"></div>
           <div id="rules-body" class="rules-body" hidden>
 
-          <section class="rules-card card">
-            <h3 class="rules-section-title">${t.rules.basicTitle}</h3>
-            <div class="rules-grid">
-              <label class="form-field">
-                <span class="form-label">${t.rules.mixedPortLabel}</span>
-                <input id="basic-port" type="number" min="1" max="65535" />
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.modeLabel}</span>
-                <select id="basic-mode">
-                  <option value="rule">rule</option>
-                  <option value="global">global</option>
-                  <option value="direct">direct</option>
-                </select>
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.proxyGroupNameLabel}</span>
-                <input id="basic-group" type="text" placeholder="PROXY" />
-              </label>
-            </div>
-            <div class="rules-check-row">
-              <label class="form-checkbox"><input id="basic-allow-lan" type="checkbox" /><span>${t.rules.allowLanLabel}</span></label>
-              <label class="form-checkbox"><input id="basic-auto-select" type="checkbox" /><span>${t.rules.enableAutoSelectLabel}</span></label>
-              <label class="form-checkbox"><input id="basic-fallback" type="checkbox" /><span>${t.rules.enableFallbackLabel}</span></label>
-            </div>
-          </section>
-
-          <section class="rules-card card">
-            <h3 class="rules-section-title">${t.rules.presetsTitle}</h3>
-            <div class="rules-presets-grid">
-              <label class="form-checkbox"><input id="preset-private" type="checkbox" /><span>${t.rules.presetPrivate}</span></label>
-              <label class="form-checkbox"><input id="preset-ai" type="checkbox" /><span>${t.rules.presetAi}</span></label>
-              <label class="form-checkbox"><input id="preset-reject-ads" type="checkbox" /><span>${t.rules.presetRejectAds}</span></label>
-              <label class="form-checkbox"><input id="preset-apple" type="checkbox" /><span>${t.rules.presetApple}</span></label>
-              <label class="form-checkbox"><input id="preset-cn-direct" type="checkbox" /><span>${t.rules.presetCnDirect}</span></label>
-              <label class="form-checkbox"><input id="preset-proxy-domains" type="checkbox" /><span>${t.rules.presetProxyDomains}</span></label>
-              <label class="form-checkbox"><input id="preset-telegram" type="checkbox" /><span>${t.rules.presetTelegram}</span></label>
-              <label class="form-checkbox"><input id="preset-cn-ip" type="checkbox" /><span>${t.rules.presetCnIp}</span></label>
-            </div>
-          </section>
-
-          <section class="rules-card card">
-            <div class="rules-card-head">
-              <h3 class="rules-section-title">${t.rules.customTitle}</h3>
-              <div class="page-toolbar-group">
-                <button id="rules-dedupe-btn" type="button" class="btn btn-ghost btn-sm">${t.rules.dedupeBtn}</button>
-                <button id="rules-bulk-btn" class="btn btn-secondary btn-sm">${iconUpload} ${t.rules.bulkImportBtn}</button>
-                <button id="rules-add-btn" class="btn btn-secondary btn-sm">${iconPlus} ${t.rules.addRuleBtn}</button>
+            <section id="rules-overview" class="rules-overview-grid" aria-label="规则配置概览">
+              <div class="rules-stat-card card">
+                <div class="rules-stat-head">
+                  <span class="rules-stat-label">${t.rules.overviewProxyLabel}</span>
+                  <span class="rules-stat-icon">${iconCpu}</span>
+                </div>
+                <div id="stat-proxy-main" class="rules-stat-value">PROXY · rule</div>
+                <div id="stat-proxy-sub" class="rules-stat-sub">端口 7890</div>
               </div>
-            </div>
-            <div class="scope-filter-tabs" id="scope-filter-tabs">
-              <button type="button" class="btn btn-secondary btn-sm is-active" data-scope="all-items">${t.rules.scopeFilterAll}</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-scope="all">${t.rules.scopeAll}</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-scope="clash">${t.rules.scopeClash}</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-scope="singbox">${t.rules.scopeSingbox}</button>
-            </div>
-            <div id="custom-rules-list" class="custom-rules-list"></div>
-          </section>
 
-          <section class="rules-card card rules-card--clash">
-            <div class="rules-card-head">
-              <h3 class="rules-section-title">${t.rules.clashSectionTitle}</h3>
-              <span class="scope-chip scope-clash">Clash / Mihomo</span>
-            </div>
-            <div class="rules-grid rules-grid--two">
-              <label class="form-field">
-                <span class="form-label">${t.rules.ruleModeLabel}</span>
-                <select id="preset-mode">
-                  <option value="remote-yaml">${t.rules.ruleModeRemote}</option>
-                  <option value="inline-offline">${t.rules.ruleModeOffline}</option>
-                </select>
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.ruleSetMirrorLabel}</span>
-                <select id="preset-mirror"></select>
-              </label>
-            </div>
-            <label id="preset-mirror-custom-wrap" class="form-field rules-mode-field" hidden>
-              <input id="preset-mirror-custom" type="url" placeholder="${t.rules.ruleSetMirrorCustomPlaceholder}" />
-            </label>
-            <p class="rules-hint">${t.rules.ruleModeHint}</p>
-            <label class="form-checkbox"><input id="preset-applications" type="checkbox" /><span>${t.rules.presetApplications}</span></label>
-            <label class="form-checkbox"><input id="clash-reality-pq" type="checkbox" /><span>${t.rules.clashRealityPqLabel}</span></label>
-            <div class="rules-divider"></div>
-            <h4 class="rules-subsection-title">${t.rules.dnsTitle}</h4>
-            <div class="rules-check-row">
-              <label class="form-checkbox"><input id="dns-enable" type="checkbox" /><span>${t.rules.dnsEnableLabel}</span></label>
-              <label class="form-checkbox"><input id="dns-ipv6" type="checkbox" /><span>${t.rules.dnsIpv6Label}</span></label>
-            </div>
-            <div class="rules-grid">
-              <label class="form-field">
-                <span class="form-label">${t.rules.dnsEnhancedModeLabel}</span>
-                <select id="dns-enhanced-mode">
-                  <option value="fake-ip">fake-ip</option>
-                  <option value="redir-host">redir-host</option>
-                </select>
-              </label>
-            </div>
-            <div class="rules-grid rules-grid--two">
-              <label class="form-field">
-                <span class="form-label">${t.rules.dnsNameserverLabel}</span>
-                <textarea id="dns-nameserver" rows="3" class="rules-textarea"></textarea>
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.dnsDefaultNsLabel}</span>
-                <textarea id="dns-default-ns" rows="3" class="rules-textarea"></textarea>
-              </label>
-            </div>
-            <label class="form-field">
-              <span class="form-label">${t.rules.dnsFakeIpLabel}</span>
-              <textarea id="dns-fakeip-extra" rows="3" class="rules-textarea"></textarea>
-            </label>
-            <p class="rules-hint">${t.rules.dnsFakeIpHint}</p>
-            <div class="rules-card-head rules-subhead">
-              <span class="form-label">${t.rules.dnsPolicyLabel}</span>
-              <button id="dns-policy-add" type="button" class="btn btn-secondary btn-sm">${iconPlus} ${t.rules.dnsPolicyAdd}</button>
-            </div>
-            <div id="dns-policy-list" class="dns-policy-list"></div>
-          </section>
+              <div class="rules-stat-card card">
+                <div class="rules-stat-head">
+                  <span class="rules-stat-label">${t.rules.overviewPresetsLabel}</span>
+                  <span class="rules-stat-icon">${iconLayers}</span>
+                </div>
+                <div id="stat-presets-main" class="rules-stat-value">0 / 8</div>
+                <div class="rules-stat-bar">
+                  <div id="stat-presets-bar" class="rules-stat-bar-fill" style="width: 0%"></div>
+                </div>
+              </div>
 
-          <section class="rules-card card rules-card--singbox">
-            <div class="rules-card-head">
-              <h3 class="rules-section-title">${t.rules.singboxSectionTitle}</h3>
-              <span class="scope-chip scope-singbox">sing-box 1.13+</span>
+              <button id="stat-custom-card" type="button" class="rules-stat-card rules-stat-card--clickable card">
+                <div class="rules-stat-head">
+                  <span class="rules-stat-label">${t.rules.overviewCustomLabel}</span>
+                  <span class="rules-stat-icon">${iconFilter}</span>
+                </div>
+                <div id="stat-custom-main" class="rules-stat-value">0 条</div>
+                <div id="stat-custom-sub" class="rules-stat-sub">双端 0 · Clash 0 · sing-box 0</div>
+              </button>
+
+              <button id="stat-engines-card" type="button" class="rules-stat-card rules-stat-card--clickable card">
+                <div class="rules-stat-head">
+                  <span class="rules-stat-label">${t.rules.overviewEnginesLabel}</span>
+                  <span class="rules-stat-icon">${iconGlobe}</span>
+                </div>
+                <div id="stat-engines-main" class="rules-stat-engines">
+                  <span id="stat-clash-engine" class="engine-pill engine-pill--clash">Clash: YAML</span>
+                  <span id="stat-sb-engine" class="engine-pill engine-pill--singbox">sing-box: SRS</span>
+                </div>
+              </button>
+            </section>
+
+            <nav id="rules-nav-tabs" class="rules-tabs-bar" role="tablist">
+              <button type="button" class="rules-tab-btn is-active" role="tab" aria-selected="true" data-tab="general">
+                <span class="rules-tab-icon">${iconLayers}</span>
+                <span>${t.rules.tabGeneral}</span>
+              </button>
+              <button type="button" class="rules-tab-btn" role="tab" aria-selected="false" data-tab="custom">
+                <span class="rules-tab-icon">${iconFilter}</span>
+                <span>${t.rules.tabCustom}</span>
+                <span id="rules-tab-custom-count" class="tab-count-badge">0</span>
+              </button>
+              <button type="button" class="rules-tab-btn" role="tab" aria-selected="false" data-tab="clash">
+                <span class="tab-dot tab-dot--clash"></span>
+                <span>${t.rules.tabClash}</span>
+              </button>
+              <button type="button" class="rules-tab-btn" role="tab" aria-selected="false" data-tab="singbox">
+                <span class="tab-dot tab-dot--singbox"></span>
+                <span>${t.rules.tabSingbox}</span>
+              </button>
+            </nav>
+
+            <!-- Panel: General -->
+            <div class="rules-tab-panel" data-panel="general">
+              <section class="rules-card card">
+                <div class="rules-card-head">
+                  <div class="rules-title-group">
+                    <h3 class="rules-section-title">
+                      <span class="section-icon">${iconCpu}</span>
+                      ${t.rules.basicTitle}
+                    </h3>
+                    <p class="rules-card-desc">${t.rules.basicDesc}</p>
+                  </div>
+                </div>
+                <div class="rules-grid">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.mixedPortLabel}</span>
+                    <input id="basic-port" type="number" min="1" max="65535" />
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.modeLabel}</span>
+                    <select id="basic-mode">
+                      <option value="rule">rule</option>
+                      <option value="global">global</option>
+                      <option value="direct">direct</option>
+                    </select>
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.proxyGroupNameLabel}</span>
+                    <input id="basic-group" type="text" placeholder="PROXY" />
+                  </label>
+                </div>
+                <div class="setting-toggle-list">
+                  ${renderToggleRow('basic-allow-lan', t.rules.allowLanLabel, t.rules.allowLanDesc)}
+                  ${renderToggleRow('basic-auto-select', t.rules.enableAutoSelectLabel, t.rules.enableAutoSelectDesc)}
+                  ${renderToggleRow('basic-fallback', t.rules.enableFallbackLabel, t.rules.enableFallbackDesc)}
+                </div>
+              </section>
+
+              <section class="rules-card card">
+                <div class="rules-card-head">
+                  <div class="rules-title-group">
+                    <h3 class="rules-section-title">
+                      <span class="section-icon">${iconLayers}</span>
+                      ${t.rules.presetsTitle}
+                    </h3>
+                    <p class="rules-card-desc">${t.rules.presetsDesc}</p>
+                  </div>
+                  <span id="presets-enabled-badge" class="presets-count-pill">0 / 8</span>
+                </div>
+                <div class="rules-presets-grid">
+                  ${presetCards.map(renderPresetCard).join('')}
+                </div>
+              </section>
             </div>
-            <p class="rules-hint">${t.rules.singboxHint}</p>
-            <div class="rules-grid rules-grid--two">
-              <label class="form-field">
-                <span class="form-label">${t.rules.singboxRuleModeLabel}</span>
-                <select id="sb-rule-mode">
-                  <option value="remote-srs">${t.rules.singboxRuleModeRemote}</option>
-                  <option value="inline-offline">${t.rules.singboxRuleModeOffline}</option>
-                </select>
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.singboxMirrorLabel}</span>
-                <select id="sb-mirror"></select>
-              </label>
+
+            <!-- Panel: Custom Rules -->
+            <div class="rules-tab-panel" data-panel="custom" hidden>
+              <section class="rules-card card">
+                <div class="rules-card-head">
+                  <div class="rules-title-group">
+                    <h3 class="rules-section-title">
+                      <span class="section-icon">${iconFilter}</span>
+                      ${t.rules.customTitle}
+                    </h3>
+                    <p class="rules-card-desc">${t.rules.customDesc}</p>
+                  </div>
+                  <div class="page-toolbar-group">
+                    <button id="rules-dedupe-btn" type="button" class="btn btn-ghost btn-sm">${t.rules.dedupeBtn}</button>
+                    <button id="rules-bulk-btn" type="button" class="btn btn-secondary btn-sm">${iconUpload} ${t.rules.bulkImportBtn}</button>
+                    <button id="rules-add-btn" type="button" class="btn btn-primary btn-sm">${iconPlus} ${t.rules.addRuleBtn}</button>
+                  </div>
+                </div>
+
+                <div class="rules-filter-toolbar">
+                  <div class="scope-filter-tabs" id="scope-filter-tabs">
+                    <button type="button" class="btn btn-secondary btn-sm is-active" data-scope="all-items">
+                      ${t.rules.scopeFilterAll} <span id="scope-count-all-items" class="scope-tab-count">0</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-scope="all">
+                      ${t.rules.scopeAll} <span id="scope-count-all" class="scope-tab-count">0</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-scope="clash">
+                      ${t.rules.scopeClash} <span id="scope-count-clash" class="scope-tab-count">0</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-scope="singbox">
+                      ${t.rules.scopeSingbox} <span id="scope-count-singbox" class="scope-tab-count">0</span>
+                    </button>
+                  </div>
+
+                  <div class="rules-filter-right">
+                    <select id="rules-action-filter" class="rules-action-filter" aria-label="按动作筛选">
+                      <option value="all">${t.rules.actionFilterAll}</option>
+                      <option value="DIRECT">DIRECT</option>
+                      <option value="PROXY">PROXY</option>
+                      <option value="REJECT">REJECT</option>
+                    </select>
+                    <div class="rules-search-wrap">
+                      <span class="rules-search-icon">${iconSearch}</span>
+                      <input id="rules-search-input" class="rules-search-input" type="search" placeholder="${t.rules.customSearchPlaceholder}" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="rules-quick-bar">
+                  <span class="rules-quick-label">${t.rules.quickAddLabel}</span>
+                  ${QUICK_TEMPLATES.map(
+                    (tpl) =>
+                      `<button type="button" class="quick-chip-btn" data-quick-tpl="${tpl.key}">${tpl.label}</button>`,
+                  ).join('')}
+                </div>
+
+                <div id="custom-rules-list" class="custom-rules-list"></div>
+              </section>
             </div>
-            <label id="sb-mirror-custom-wrap" class="form-field rules-mode-field" hidden>
-              <input id="sb-mirror-custom" type="url" placeholder="${t.rules.singboxMirrorCustomPlaceholder}" />
-            </label>
-            <div class="rules-check-row">
-              <label class="form-checkbox"><input id="sb-enable-fakeip" type="checkbox" /><span>${t.rules.singboxEnableFakeIpLabel}</span></label>
-              <label class="form-checkbox"><input id="sb-enable-tun" type="checkbox" /><span>${t.rules.singboxEnableTunLabel}</span></label>
-              <label class="form-checkbox"><input id="sb-block-quic" type="checkbox" /><span>${t.rules.singboxBlockQuicLabel}</span></label>
+
+            <!-- Panel: Clash -->
+            <div class="rules-tab-panel" data-panel="clash" hidden>
+              <section class="rules-card card rules-card--clash">
+                <div class="rules-card-head">
+                  <div class="rules-title-group">
+                    <h3 class="rules-section-title">${t.rules.clashSectionTitle}</h3>
+                    <p class="rules-card-desc">${t.rules.clashRuleSectionDesc}</p>
+                  </div>
+                  <span class="scope-chip scope-clash">Clash / Mihomo</span>
+                </div>
+                <div class="rules-grid rules-grid--two">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.ruleModeLabel}</span>
+                    <select id="preset-mode">
+                      <option value="remote-yaml">${t.rules.ruleModeRemote}</option>
+                      <option value="inline-offline">${t.rules.ruleModeOffline}</option>
+                    </select>
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.ruleSetMirrorLabel}</span>
+                    <select id="preset-mirror"></select>
+                  </label>
+                </div>
+                <label id="preset-mirror-custom-wrap" class="form-field rules-mode-field" hidden>
+                  <input id="preset-mirror-custom" type="url" placeholder="${t.rules.ruleSetMirrorCustomPlaceholder}" />
+                </label>
+                <p class="rules-hint">${t.rules.ruleModeHint}</p>
+                <div class="setting-toggle-list">
+                  ${renderToggleRow(
+                    'preset-applications',
+                    t.rules.presetApplicationsTitle,
+                    t.rules.presetApplicationsDesc,
+                  )}
+                  ${renderToggleRow(
+                    'clash-reality-pq',
+                    t.rules.clashRealityPqTitle,
+                    t.rules.clashRealityPqDesc,
+                  )}
+                </div>
+              </section>
+
+              <section class="rules-card card">
+                <div class="rules-card-head">
+                  <div class="rules-title-group">
+                    <h3 class="rules-section-title">
+                      <span class="section-icon">${iconGlobe}</span>
+                      ${t.rules.dnsTitle}
+                    </h3>
+                  </div>
+                </div>
+                <div class="setting-toggle-list">
+                  ${renderToggleRow('dns-enable', t.rules.dnsEnableLabel, t.rules.dnsEnableDesc)}
+                  ${renderToggleRow('dns-ipv6', t.rules.dnsIpv6Label, t.rules.dnsIpv6Desc)}
+                </div>
+                <div class="rules-grid">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.dnsEnhancedModeLabel}</span>
+                    <select id="dns-enhanced-mode">
+                      <option value="fake-ip">fake-ip</option>
+                      <option value="redir-host">redir-host</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="rules-grid rules-grid--two">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.dnsNameserverLabel}</span>
+                    <textarea id="dns-nameserver" rows="3" class="rules-textarea"></textarea>
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.dnsDefaultNsLabel}</span>
+                    <textarea id="dns-default-ns" rows="3" class="rules-textarea"></textarea>
+                  </label>
+                </div>
+                <label class="form-field">
+                  <span class="form-label">${t.rules.dnsFakeIpLabel}</span>
+                  <textarea id="dns-fakeip-extra" rows="3" class="rules-textarea"></textarea>
+                </label>
+                <p class="rules-hint">${t.rules.dnsFakeIpHint}</p>
+                <div class="rules-divider"></div>
+                <div class="rules-card-head rules-subhead">
+                  <span class="form-label">${t.rules.dnsPolicyLabel}</span>
+                  <button id="dns-policy-add" type="button" class="btn btn-secondary btn-sm">${iconPlus} ${t.rules.dnsPolicyAdd}</button>
+                </div>
+                <div id="dns-policy-list" class="dns-policy-list"></div>
+              </section>
             </div>
-            <div class="rules-grid rules-grid--two">
-              <label class="form-field">
-                <span class="form-label">${t.rules.singboxCnDnsLabel}</span>
-                <input id="sb-cn-dns" type="text" placeholder="https://dns.alidns.com/dns-query" />
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.singboxRemoteDnsLabel}</span>
-                <input id="sb-remote-dns" type="text" placeholder="https://1.1.1.1/dns-query" />
-              </label>
+
+            <!-- Panel: sing-box -->
+            <div class="rules-tab-panel" data-panel="singbox" hidden>
+              <section class="rules-card card rules-card--singbox">
+                <div class="rules-card-head">
+                  <div class="rules-title-group">
+                    <h3 class="rules-section-title">${t.rules.singboxSectionTitle}</h3>
+                    <p class="rules-card-desc">${t.rules.singboxHint}</p>
+                  </div>
+                  <span class="scope-chip scope-singbox">sing-box</span>
+                </div>
+                <div class="rules-grid rules-grid--two">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.singboxRuleModeLabel}</span>
+                    <select id="sb-rule-mode">
+                      <option value="remote-srs">${t.rules.singboxRuleModeRemote}</option>
+                      <option value="inline-offline">${t.rules.singboxRuleModeOffline}</option>
+                    </select>
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.singboxMirrorLabel}</span>
+                    <select id="sb-mirror"></select>
+                  </label>
+                </div>
+                <label id="sb-mirror-custom-wrap" class="form-field rules-mode-field" hidden>
+                  <input id="sb-mirror-custom" type="url" placeholder="${t.rules.singboxMirrorCustomPlaceholder}" />
+                </label>
+                <div class="setting-toggle-list">
+                  ${renderToggleRow(
+                    'sb-enable-fakeip',
+                    t.rules.singboxEnableFakeIpTitle,
+                    t.rules.singboxEnableFakeIpDesc,
+                  )}
+                  ${renderToggleRow(
+                    'sb-enable-tun',
+                    t.rules.singboxEnableTunLabel,
+                    t.rules.singboxEnableTunDesc,
+                  )}
+                  ${renderToggleRow(
+                    'sb-block-quic',
+                    t.rules.singboxBlockQuicTitle,
+                    t.rules.singboxBlockQuicDesc,
+                  )}
+                </div>
+              </section>
+
+              <section class="rules-card card">
+                <div class="rules-card-head">
+                  <h3 class="rules-section-title">
+                    <span class="section-icon">${iconGlobe}</span>
+                    ${t.rules.singboxDnsTitle}
+                  </h3>
+                </div>
+                <div class="rules-grid rules-grid--two">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.singboxCnDnsLabel}</span>
+                    <input id="sb-cn-dns" type="text" placeholder="https://dns.alidns.com/dns-query" />
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.singboxRemoteDnsLabel}</span>
+                    <input id="sb-remote-dns" type="text" placeholder="https://1.1.1.1/dns-query" />
+                  </label>
+                </div>
+                <div class="rules-grid rules-grid--two">
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.singboxDnsStrategyLabel}</span>
+                    <select id="sb-dns-strategy">
+                      <option value="prefer_ipv4">prefer_ipv4</option>
+                      <option value="ipv4_only">ipv4_only</option>
+                      <option value="prefer_ipv6">prefer_ipv6</option>
+                      <option value="ipv6_only">ipv6_only</option>
+                    </select>
+                  </label>
+                  <label class="form-field">
+                    <span class="form-label">${t.rules.singboxClashApiPortLabel}</span>
+                    <input id="sb-clash-api-port" type="number" min="1" max="65535" placeholder="9090" />
+                  </label>
+                </div>
+              </section>
             </div>
-            <div class="rules-grid rules-grid--two">
-              <label class="form-field">
-                <span class="form-label">${t.rules.singboxDnsStrategyLabel}</span>
-                <select id="sb-dns-strategy">
-                  <option value="prefer_ipv4">prefer_ipv4</option>
-                  <option value="ipv4_only">ipv4_only</option>
-                  <option value="prefer_ipv6">prefer_ipv6</option>
-                  <option value="ipv6_only">ipv6_only</option>
-                </select>
-              </label>
-              <label class="form-field">
-                <span class="form-label">${t.rules.singboxClashApiPortLabel}</span>
-                <input id="sb-clash-api-port" type="number" min="1" max="65535" placeholder="9090" />
-              </label>
-            </div>
-          </section>
+
           </div>
         </div>
       `
@@ -250,6 +603,21 @@ export function createRulesPage(): Page {
       const previewSbBtn = getElementById<HTMLButtonElement>('rules-preview-sb')
       const resetBtn = getElementById<HTMLButtonElement>('rules-reset')
       const saveBtn = getElementById<HTMLButtonElement>('rules-save')
+
+      const statProxyMain = getElementById<HTMLDivElement>('stat-proxy-main')
+      const statProxySub = getElementById<HTMLDivElement>('stat-proxy-sub')
+      const statPresetsMain = getElementById<HTMLDivElement>('stat-presets-main')
+      const statPresetsBar = getElementById<HTMLDivElement>('stat-presets-bar')
+      const statCustomCard = getElementById<HTMLButtonElement>('stat-custom-card')
+      const statCustomMain = getElementById<HTMLDivElement>('stat-custom-main')
+      const statCustomSub = getElementById<HTMLDivElement>('stat-custom-sub')
+      const statEnginesCard = getElementById<HTMLButtonElement>('stat-engines-card')
+      const statClashEngine = getElementById<HTMLSpanElement>('stat-clash-engine')
+      const statSbEngine = getElementById<HTMLSpanElement>('stat-sb-engine')
+
+      const navTabs = getElementById<HTMLElement>('rules-nav-tabs')
+      const tabCustomCount = getElementById<HTMLSpanElement>('rules-tab-custom-count')
+      const presetsEnabledBadge = getElementById<HTMLSpanElement>('presets-enabled-badge')
 
       const basicPort = getElementById<HTMLInputElement>('basic-port')
       const basicMode = getElementById<HTMLSelectElement>('basic-mode')
@@ -287,6 +655,12 @@ export function createRulesPage(): Page {
       const sbClashApiPort = getElementById<HTMLInputElement>('sb-clash-api-port')
 
       const scopeFilterTabs = getElementById<HTMLDivElement>('scope-filter-tabs')
+      const scopeCountAllItems = getElementById<HTMLSpanElement>('scope-count-all-items')
+      const scopeCountAll = getElementById<HTMLSpanElement>('scope-count-all')
+      const scopeCountClash = getElementById<HTMLSpanElement>('scope-count-clash')
+      const scopeCountSingbox = getElementById<HTMLSpanElement>('scope-count-singbox')
+      const actionFilterSelect = getElementById<HTMLSelectElement>('rules-action-filter')
+      const searchInput = getElementById<HTMLInputElement>('rules-search-input')
       const dedupeRuleBtn = getElementById<HTMLButtonElement>('rules-dedupe-btn')
       const addRuleBtn = getElementById<HTMLButtonElement>('rules-add-btn')
       const bulkRuleBtn = getElementById<HTMLButtonElement>('rules-bulk-btn')
@@ -300,6 +674,30 @@ export function createRulesPage(): Page {
       const dnsFakeIpExtra = getElementById<HTMLTextAreaElement>('dns-fakeip-extra')
       const dnsPolicyAdd = getElementById<HTMLButtonElement>('dns-policy-add')
       const dnsPolicyList = getElementById<HTMLDivElement>('dns-policy-list')
+
+      const presetInputs: HTMLInputElement[] = [
+        presetPrivate,
+        presetAi,
+        presetRejectAds,
+        presetApple,
+        presetCnDirect,
+        presetProxyDomains,
+        presetTelegram,
+        presetCnIp,
+      ]
+
+      const toggleInputs: HTMLInputElement[] = [
+        basicAllowLan,
+        basicAutoSelect,
+        basicFallback,
+        presetApplications,
+        clashRealityPq,
+        dnsEnable,
+        dnsIpv6,
+        sbEnableFakeIp,
+        sbEnableTun,
+        sbBlockQuic,
+      ]
 
       for (const preset of RULESET_MIRROR_PRESETS) {
         presetMirror.append(new Option(preset.label, preset.value))
@@ -316,6 +714,88 @@ export function createRulesPage(): Page {
         dirtyBadge.hidden = !value
       }
 
+      const switchTab = (tab: RulesTab) => {
+        activeTab = tab
+        navTabs.querySelectorAll<HTMLButtonElement>('button[data-tab]').forEach((btn) => {
+          const isActive = btn.dataset.tab === tab
+          btn.classList.toggle('is-active', isActive)
+          btn.setAttribute('aria-selected', String(isActive))
+        })
+        rulesBody.querySelectorAll<HTMLDivElement>('.rules-tab-panel').forEach((panel) => {
+          const isCurrent = panel.dataset.panel === tab
+          panel.hidden = !isCurrent
+          if (isCurrent) {
+            panel.classList.remove('fade-in-panel')
+            void panel.offsetWidth
+            panel.classList.add('fade-in-panel')
+          }
+        })
+      }
+
+      const syncFilterControls = (state: CustomRulesFilterState) => {
+        scopeFilterTabs
+          .querySelectorAll<HTMLButtonElement>('button[data-scope]')
+          .forEach((btn) => btn.classList.toggle('is-active', btn.dataset.scope === state.scope))
+        actionFilterSelect.value = state.action
+        searchInput.value = state.query
+      }
+
+      const syncToggleVisuals = () => {
+        for (const input of presetInputs) {
+          const card = input.closest<HTMLElement>('.preset-card')
+          if (!card) continue
+          card.classList.toggle('is-checked', input.checked && !input.disabled)
+          card.classList.toggle('is-disabled', input.disabled)
+        }
+        for (const input of toggleInputs) {
+          const row = input.closest<HTMLElement>('.setting-toggle-row')
+          if (!row) continue
+          row.classList.toggle('is-disabled', input.disabled)
+        }
+      }
+
+      const updateOverview = () => {
+        const groupName = basicGroup.value.trim() || 'PROXY'
+        const mode = basicMode.value || 'rule'
+        const portText = basicPort.value.trim() || '7890'
+        const extras: string[] = [`端口 ${portText}`]
+        if (basicAutoSelect.checked) extras.push('自动选择')
+        if (basicFallback.checked) extras.push('故障转移')
+        statProxyMain.textContent = `${groupName} · ${mode}`
+        statProxySub.textContent = extras.join(' · ')
+
+        const enabledPresets = presetInputs.filter((el) => el.checked && !el.disabled).length
+        const totalPresets = presetInputs.length
+        statPresetsMain.textContent = `${enabledPresets} / ${totalPresets}`
+        statPresetsBar.style.width = `${Math.round((enabledPresets / totalPresets) * 100)}%`
+        presetsEnabledBadge.textContent = `${enabledPresets} / ${totalPresets}`
+
+        const rules = currentConfig?.customRules ?? []
+        let cntAll = 0
+        let cntClash = 0
+        let cntSingbox = 0
+        for (const r of rules) {
+          const sc = r.scope ?? 'all'
+          if (sc === 'clash') cntClash += 1
+          else if (sc === 'singbox') cntSingbox += 1
+          else cntAll += 1
+        }
+        statCustomMain.textContent = `${rules.length} 条`
+        statCustomSub.textContent = `双端 ${cntAll} · Clash ${cntClash} · sing-box ${cntSingbox}`
+        tabCustomCount.textContent = String(rules.length)
+        scopeCountAllItems.textContent = String(rules.length)
+        scopeCountAll.textContent = String(cntAll)
+        scopeCountClash.textContent = String(cntClash)
+        scopeCountSingbox.textContent = String(cntSingbox)
+
+        const clashOffline = presetMode.value === 'inline-offline'
+        const sbOffline = sbRuleMode.value === 'inline-offline'
+        statClashEngine.textContent = `Clash: ${clashOffline ? t.rules.overviewOfflineTag : t.rules.overviewYamlTag}`
+        statClashEngine.classList.toggle('is-offline', clashOffline)
+        statSbEngine.textContent = `sing-box: ${sbOffline ? t.rules.overviewOfflineTag : t.rules.overviewSrsTag}`
+        statSbEngine.classList.toggle('is-offline', sbOffline)
+      }
+
       const customRulesEditor = createCustomRulesEditor(
         customList,
         () => currentConfig?.customRules ?? [],
@@ -323,6 +803,10 @@ export function createRulesPage(): Page {
           if (currentConfig) currentConfig.customRules = rules
         },
         () => setDirty(true),
+        {
+          onStatsChange: updateOverview,
+          onFiltersChange: syncFilterControls,
+        },
       )
 
       const syncDisabledStates = () => {
@@ -342,11 +826,18 @@ export function createRulesPage(): Page {
         presetApple.disabled = bothOffline
         presetProxyDomains.disabled = bothOffline
         presetTelegram.disabled = bothOffline
+
+        syncToggleVisuals()
+        updateOverview()
       }
 
       const renderDnsPolicies = () => {
         if (!currentConfig) return
         dnsPolicyList.innerHTML = ''
+        if (currentConfig.dns.nameserverPolicy.length === 0) {
+          dnsPolicyList.innerHTML = `<div class="rules-empty-inline">${t.rules.dnsPolicyEmpty}</div>`
+          return
+        }
         currentConfig.dns.nameserverPolicy.forEach((entry, index) => {
           const row = document.createElement('div')
           row.className = 'dns-policy-row'
@@ -460,12 +951,15 @@ export function createRulesPage(): Page {
         syncDisabledStates()
         customRulesEditor.render()
         renderDnsPolicies()
+        updateOverview()
       }
 
       const collectConfig = (): SubscriptionConfig | null => {
         if (!currentConfig) return null
         const port = Number.parseInt(basicPort.value, 10)
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          switchTab('general')
+          basicPort.focus()
           showToast('mixed-port 必须是 1–65535 的整数', 'error')
           return null
         }
@@ -475,6 +969,8 @@ export function createRulesPage(): Page {
             ? presetMirrorCustom.value.trim().replace(/\/+$/, '')
             : presetMirror.value
         if (mirrorValue && !/^https?:\/\//i.test(mirrorValue)) {
+          switchTab('clash')
+          presetMirrorCustom.focus()
           showToast(t.rules.ruleSetMirrorInvalid, 'error')
           return null
         }
@@ -484,6 +980,8 @@ export function createRulesPage(): Page {
             ? sbMirrorCustom.value.trim().replace(/\/+$/, '')
             : sbMirror.value
         if (sbMirrorValue && !/^https?:\/\//i.test(sbMirrorValue)) {
+          switchTab('singbox')
+          sbMirrorCustom.focus()
           showToast(t.rules.ruleSetMirrorInvalid, 'error')
           return null
         }
@@ -492,6 +990,8 @@ export function createRulesPage(): Page {
         if (sbClashApiPort.value.trim()) {
           const parsedApiPort = Number.parseInt(sbClashApiPort.value.trim(), 10)
           if (!Number.isInteger(parsedApiPort) || parsedApiPort < 1 || parsedApiPort > 65535) {
+            switchTab('singbox')
+            sbClashApiPort.focus()
             showToast('sing-box Clash API 端口必须是 1–65535 的整数', 'error')
             return null
           }
@@ -504,6 +1004,7 @@ export function createRulesPage(): Page {
           if (!cleaned) continue
           const err = validateCustomRuleValue(r.type, cleaned)
           if (err) {
+            switchTab('custom')
             showToast(`规则 "${cleaned}" 无效：${err}`, 'error')
             return null
           }
@@ -581,6 +1082,7 @@ export function createRulesPage(): Page {
           if (unmounted || seq !== loadSeq) return
           currentConfig = cloneConfig(res.config)
           populateForm()
+          switchTab(activeTab)
           setDirty(false)
           rulesLoading.hidden = true
           rulesLoading.innerHTML = ''
@@ -592,6 +1094,7 @@ export function createRulesPage(): Page {
           if (error instanceof ApiError && error.status === 404) {
             currentConfig = createDefaultSubscriptionConfig()
             populateForm()
+            switchTab(activeTab)
             setDirty(false)
             rulesLoading.hidden = true
             rulesLoading.innerHTML = ''
@@ -635,9 +1138,16 @@ export function createRulesPage(): Page {
       }
 
       const markOnChange = (el: HTMLElement) => {
-        el.addEventListener('change', () => setDirty(true))
+        el.addEventListener('change', () => {
+          setDirty(true)
+          syncToggleVisuals()
+          updateOverview()
+        })
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-          el.addEventListener('input', () => setDirty(true))
+          el.addEventListener('input', () => {
+            setDirty(true)
+            updateOverview()
+          })
         }
       }
 
@@ -686,6 +1196,15 @@ export function createRulesPage(): Page {
       sbRuleMode.addEventListener('change', syncDisabledStates)
       sbMirror.addEventListener('change', syncDisabledStates)
 
+      navTabs.querySelectorAll<HTMLButtonElement>('button[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          switchTab(btn.dataset.tab as RulesTab)
+        })
+      })
+
+      statCustomCard.addEventListener('click', () => switchTab('custom'))
+      statEnginesCard.addEventListener('click', () => switchTab('clash'))
+
       scopeFilterTabs.querySelectorAll<HTMLButtonElement>('button[data-scope]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const scope = btn.dataset.scope as 'all-items' | RuleScope
@@ -693,6 +1212,23 @@ export function createRulesPage(): Page {
             .querySelectorAll<HTMLButtonElement>('button[data-scope]')
             .forEach((other) => other.classList.toggle('is-active', other === btn))
           customRulesEditor.setScopeFilter(scope)
+        })
+      })
+
+      actionFilterSelect.addEventListener('change', () => {
+        customRulesEditor.setActionFilter(actionFilterSelect.value as 'all' | RuleAction)
+      })
+
+      searchInput.addEventListener('input', () => {
+        customRulesEditor.setSearchQuery(searchInput.value)
+      })
+
+      rulesBody.querySelectorAll<HTMLButtonElement>('button[data-quick-tpl]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!currentConfig) return
+          const tpl = QUICK_TEMPLATES.find((item) => item.key === btn.dataset.quickTpl)
+          if (!tpl) return
+          customRulesEditor.addPresetRule(tpl.rule)
         })
       })
 

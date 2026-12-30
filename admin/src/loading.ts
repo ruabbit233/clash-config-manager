@@ -35,6 +35,34 @@ export const renderNodeSkeletons = (count = 4): string => {
 
 export const renderRulesSkeleton = (): string => `
   <div class="skeleton-rules-wrap" aria-hidden="true">
+    <div class="skeleton-overview-grid">
+      <div class="card skeleton-stat-card">
+        <span class="skeleton skeleton-line skeleton-w-50"></span>
+        <span class="skeleton skeleton-stat-value"></span>
+        <span class="skeleton skeleton-line skeleton-w-70"></span>
+      </div>
+      <div class="card skeleton-stat-card">
+        <span class="skeleton skeleton-line skeleton-w-50"></span>
+        <span class="skeleton skeleton-stat-value"></span>
+        <span class="skeleton skeleton-line skeleton-w-60"></span>
+      </div>
+      <div class="card skeleton-stat-card">
+        <span class="skeleton skeleton-line skeleton-w-50"></span>
+        <span class="skeleton skeleton-stat-value"></span>
+        <span class="skeleton skeleton-line skeleton-w-70"></span>
+      </div>
+      <div class="card skeleton-stat-card">
+        <span class="skeleton skeleton-line skeleton-w-50"></span>
+        <span class="skeleton skeleton-stat-value"></span>
+        <span class="skeleton skeleton-line skeleton-w-60"></span>
+      </div>
+    </div>
+    <div class="skeleton-tabs-bar">
+      <span class="skeleton skeleton-tab-pill"></span>
+      <span class="skeleton skeleton-tab-pill"></span>
+      <span class="skeleton skeleton-tab-pill"></span>
+      <span class="skeleton skeleton-tab-pill"></span>
+    </div>
     <div class="rules-card card skeleton-rules-card">
       <span class="skeleton skeleton-title"></span>
       <div class="skeleton-rules-grid">
@@ -42,25 +70,17 @@ export const renderRulesSkeleton = (): string => `
         <span class="skeleton skeleton-block"></span>
         <span class="skeleton skeleton-block"></span>
       </div>
-      <div class="skeleton-checks-row">
-        <span class="skeleton skeleton-line skeleton-w-25"></span>
-        <span class="skeleton skeleton-line skeleton-w-25"></span>
-      </div>
+      <span class="skeleton skeleton-row"></span>
+      <span class="skeleton skeleton-row"></span>
     </div>
     <div class="rules-card card skeleton-rules-card">
       <span class="skeleton skeleton-title"></span>
       <div class="skeleton-rules-grid-two">
-        <span class="skeleton skeleton-line skeleton-w-70"></span>
-        <span class="skeleton skeleton-line skeleton-w-60"></span>
-        <span class="skeleton skeleton-line skeleton-w-50"></span>
-        <span class="skeleton skeleton-line skeleton-w-70"></span>
+        <span class="skeleton skeleton-preset-card"></span>
+        <span class="skeleton skeleton-preset-card"></span>
+        <span class="skeleton skeleton-preset-card"></span>
+        <span class="skeleton skeleton-preset-card"></span>
       </div>
-    </div>
-    <div class="rules-card card skeleton-rules-card">
-      <span class="skeleton skeleton-title"></span>
-      <span class="skeleton skeleton-row"></span>
-      <span class="skeleton skeleton-row"></span>
-      <span class="skeleton skeleton-row"></span>
     </div>
   </div>
 `
