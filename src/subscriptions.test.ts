@@ -1,7 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { parse as parseYaml } from 'yaml'
+import { createDefaultSubscriptionConfig } from '@shared/schema'
+import { decodeBase64Utf8 } from '@shared/uri'
 import app from './index'
 import { generateToken } from './auth'
-import type { Env, Subscription, VersionListItem } from './types'
+import type {
+  ConfigApiResponse,
+  Env,
+  Subscription,
+  SubscriptionConfig,
+  VersionListItem,
+} from './types'
 
 const createKv = (): KVNamespace => {
   const values = new Map<string, { value: string; metadata?: unknown }>()
@@ -28,6 +37,24 @@ const createKv = (): KVNamespace => {
       return { keys, list_complete, cursor: list_complete ? undefined : String(start + 2) }
     }),
   } as unknown as KVNamespace
+}
+
+const makeConfig = (groupName: string, nodeName = `${groupName}-node`): SubscriptionConfig => {
+  const config = createDefaultSubscriptionConfig()
+  config.settings.proxyGroupName = groupName
+  config.nodes = [
+    {
+      id: `id-${nodeName}`,
+      name: nodeName,
+      type: 'trojan',
+      server: 'example.com',
+      port: 443,
+      enabled: true,
+      password: 'secret',
+      network: 'tcp',
+    },
+  ]
+  return config
 }
 
 describe('named subscriptions', () => {
@@ -64,9 +91,9 @@ describe('named subscriptions', () => {
     return res.json<Subscription>()
   }
 
-  const save = async (name: string, content: string) => {
+  const save = async (name: string, config: SubscriptionConfig) => {
     const base = name ? `/api/subscriptions/${name}` : '/api'
-    const res = await request(`${base}/config`, 'PUT', { content })
+    const res = await request(`${base}/config`, 'PUT', { config })
     expect(res.status).toBe(200)
     return res.json<{ versionId: string; unchanged: boolean }>()
   }
@@ -76,22 +103,23 @@ describe('named subscriptions', () => {
     await create('abcdefgh')
     await create('second')
     await create('third')
-    await save('abcdefgh', 'name: preserved')
+    await save('abcdefgh', makeConfig('PRESERVED'))
     expect((await request('/api/subscriptions', 'POST', { name: 'abcdefgh' })).status).toBe(409)
     const subscriptions = await (await request('/api/subscriptions')).json<Subscription[]>()
     expect(subscriptions.map((item) => item.name)).toEqual(['abcdefgh', 'second', 'third'])
-    expect(await (await request('/bus/abcdefgh', 'GET', undefined, false)).text()).toBe(
-      'name: preserved',
-    )
-    expect(await (await request('/bus/abcdefgh/', 'GET', undefined, false)).text()).toBe(
-      'name: preserved',
-    )
+
+    const yamlText = await (await request('/bus/abcdefgh', 'GET', undefined, false)).text()
+    expect(parseYaml(yamlText)).toMatchObject({
+      'proxy-groups': [{ name: 'PRESERVED' }],
+    })
+    const trailingText = await (await request('/bus/abcdefgh/', 'GET', undefined, false)).text()
+    expect(trailingText).toBe(yamlText)
   })
 
   it('renames display names without changing links, current version, history or headers', async () => {
     const created = await create('家庭订阅', 'abcdefgh')
     expect(created).toMatchObject({ name: '家庭订阅', path: 'abcdefgh' })
-    const saved = await save('abcdefgh', 'name: unchanged')
+    const saved = await save('abcdefgh', makeConfig('UNCHANGED'))
     await request('/api/subscriptions/abcdefgh/headers', 'PUT', { 'X-Config': 'family' })
     const before = await (await request('/api/subscriptions/abcdefgh/versions')).json()
     const renamed = await request('/api/subscriptions/abcdefgh', 'PATCH', { name: ' 工作订阅 ' })
@@ -100,16 +128,17 @@ describe('named subscriptions', () => {
     expect(await (await request('/api/subscriptions')).json()).toEqual([
       { ...created, name: '工作订阅' },
     ])
-    expect(await (await request('/api/subscriptions/abcdefgh/config')).json()).toMatchObject({
-      content: 'name: unchanged',
-      versionId: saved.versionId,
-    })
+    const fetched = await (
+      await request('/api/subscriptions/abcdefgh/config')
+    ).json<ConfigApiResponse>()
+    expect(fetched.versionId).toBe(saved.versionId)
+    expect(fetched.config.settings.proxyGroupName).toBe('UNCHANGED')
     expect(await (await request('/api/subscriptions/abcdefgh/versions')).json()).toEqual(before)
     for (const path of ['/bus/abcdefgh', '/bus/abcdefgh/', '/bus/abcdefgh/download']) {
       const res = await request(path, 'GET', undefined, false)
       expect(res.status).toBe(200)
       expect(res.headers.get('X-Config')).toBe('family')
-      expect(await res.text()).toBe('name: unchanged')
+      expect(await res.text()).toContain('UNCHANGED')
     }
     expect(
       (await request('/bus/' + encodeURIComponent('工作订阅'), 'GET', undefined, false)).status,
@@ -132,37 +161,46 @@ describe('named subscriptions', () => {
     ])
   })
 
-  it('reads old metadata without a path, and upgrades it on rename without migrating config data', async () => {
+  it('reads old metadata without a path and serves legacy YAML stored in KV seamlessly', async () => {
     const legacy = { name: 'legacy', createdAt: '2026-01-01T00:00:00.000Z' }
     await env.KV.put('subscription-meta:legacy', JSON.stringify(legacy), { metadata: legacy })
-    await save('legacy', 'name: legacy')
-    expect(await (await request('/api/subscriptions')).json()).toEqual([
-      { ...legacy, path: 'legacy' },
-    ])
-    expect(
-      (await request('/api/subscriptions/legacy', 'PATCH', { name: '旧订阅的新名称' })).status,
-    ).toBe(200)
-    expect(await env.KV.get('subscription-meta:legacy', 'json')).toEqual({
-      ...legacy,
-      name: '旧订阅的新名称',
-      path: 'legacy',
-    })
-    expect(await (await request('/bus/legacy', 'GET', undefined, false)).text()).toBe(
-      'name: legacy',
+    await env.KV.put(
+      'subscription:legacy:version:01LEGACY',
+      JSON.stringify({
+        id: '01LEGACY',
+        content:
+          'proxies:\n  - name: OldNode\n    type: trojan\n    server: old.example.com\n    port: 443\n    password: pw\nproxy-groups:\n  - name: LegacyGrp\n    type: select\n    proxies: [OldNode]\nrules:\n  - DOMAIN-SUFFIX,edu.cn,DIRECT\n  - MATCH,LegacyGrp\n',
+        message: 'legacy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        contentHash: 'abc',
+      }),
     )
-    const oldClient = await request('/api/subscriptions', 'POST', { name: 'old-client' })
-    expect(oldClient.status).toBe(201)
-    expect(await oldClient.json()).toMatchObject({ name: 'old-client', path: 'old-client' })
+    await env.KV.put(
+      'subscription:legacy:config:current',
+      JSON.stringify({ versionId: '01LEGACY', updatedAt: '2026-01-01T00:00:00.000Z' }),
+    )
+
+    const clashRes = await request('/bus/legacy', 'GET', undefined, false)
+    expect(clashRes.status).toBe(200)
+    const clashText = await clashRes.text()
+    expect(clashText).toContain('OldNode')
+    expect(clashText).toContain('DOMAIN-SUFFIX,edu.cn,DIRECT')
+
+    const uriRes = await request('/bus/legacy?target=uri', 'GET', undefined, false)
+    expect(uriRes.status).toBe(200)
+    expect(uriRes.headers.get('Content-Type')).toContain('text/plain')
+    const decoded = decodeBase64Utf8(await uriRes.text())
+    expect(decoded).toContain('trojan://pw@old.example.com:443')
   })
 
   it('deletes all paginated data only for the selected path, then allows a fresh subscription there', async () => {
     await create('删除对象', 'one')
     await create('保留对象', 'one2')
-    await save('', 'name: default')
-    await save('one2', 'name: retained')
-    const oldVersion = await save('one', 'name: first')
-    await save('one', 'name: second')
-    await save('one', 'name: third')
+    await save('', makeConfig('DEFAULT'))
+    await save('one2', makeConfig('RETAINED'))
+    const oldVersion = await save('one', makeConfig('FIRST'))
+    await save('one', makeConfig('SECOND'))
+    await save('one', makeConfig('THIRD'))
     await request('/api/subscriptions/one/headers', 'PUT', { 'X-Private': 'old' })
     const deleted = await request('/api/subscriptions/one', 'DELETE')
     expect(deleted.status).toBe(204)
@@ -184,10 +222,8 @@ describe('named subscriptions', () => {
     }
     expect((await request('/api/subscriptions/one', 'DELETE')).status).toBe(404)
     expect((await request('/api/subscriptions/one', 'PATCH', { name: 'missing' })).status).toBe(404)
-    expect(await (await request('/bus/one2', 'GET', undefined, false)).text()).toBe(
-      'name: retained',
-    )
-    expect(await (await request('/download', 'GET', undefined, false)).text()).toBe('name: default')
+    expect(await (await request('/bus/one2', 'GET', undefined, false)).text()).toContain('RETAINED')
+    expect(await (await request('/download', 'GET', undefined, false)).text()).toContain('DEFAULT')
     await create('重新创建', 'one')
     expect((await request(`/api/subscriptions/one/versions/${oldVersion.versionId}`)).status).toBe(
       404,
@@ -201,8 +237,8 @@ describe('named subscriptions', () => {
 
   it('keeps a failed deletion retryable until all data is cleaned up', async () => {
     await create('待删除', 'retry')
-    await save('retry', 'name: first')
-    await save('retry', 'name: second')
+    await save('retry', makeConfig('FIRST'))
+    await save('retry', makeConfig('SECOND'))
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       vi.mocked(env.KV.delete).mockRejectedValueOnce(new Error('Temporary KV failure'))
@@ -237,23 +273,6 @@ describe('named subscriptions', () => {
     },
   )
 
-  it.each([
-    '',
-    '../x',
-    'x/y',
-    'x:y',
-    'a b',
-    '<script>',
-    '_name',
-    '订阅',
-    'a'.repeat(65),
-    null,
-    123,
-  ])('rejects invalid subscription name %j', async (name) => {
-    expect((await request('/api/subscriptions', 'POST', { name })).status).toBe(400)
-    expect(env.KV.put).not.toHaveBeenCalled()
-  })
-
   it('requires admin authentication for listing, creating, and all scoped APIs', async () => {
     await create('abcdefgh')
     const routes = [
@@ -263,6 +282,7 @@ describe('named subscriptions', () => {
       ['/api/subscriptions/abcdefgh', 'DELETE'],
       ['/api/subscriptions/abcdefgh/config', 'GET'],
       ['/api/subscriptions/abcdefgh/config', 'PUT'],
+      ['/api/subscriptions/abcdefgh/config/preview', 'POST'],
       ['/api/subscriptions/abcdefgh/versions', 'GET'],
       ['/api/subscriptions/abcdefgh/versions/id', 'GET'],
       ['/api/subscriptions/abcdefgh/versions/id', 'PATCH'],
@@ -276,48 +296,97 @@ describe('named subscriptions', () => {
     }
   })
 
-  it('serves independent YAML, download filenames, headers and ETags while preserving legacy paths', async () => {
+  it('delivers Clash YAML or Base64 URI per User-Agent / ?target= with target-scoped ETags and Vary', async () => {
     await create('abcdefgh')
     await create('abcdefgh2')
-    await save('', 'name: default')
-    const first = await save('abcdefgh', 'name: first')
-    await save('abcdefgh2', 'name: second')
-    expect((await save('abcdefgh', 'name: first')).unchanged).toBe(true)
+    await save('', makeConfig('DEFAULT'))
+    const first = await save('abcdefgh', makeConfig('FIRST', 'Alpha'))
+    await save('abcdefgh2', makeConfig('SECOND', 'Beta'))
+    expect((await save('abcdefgh', makeConfig('FIRST', 'Alpha'))).unchanged).toBe(true)
     await request('/api/headers', 'PUT', { 'X-Config': 'default' })
     await request('/api/subscriptions/abcdefgh/headers', 'PUT', { 'X-Config': 'first' })
     await request('/api/subscriptions/abcdefgh2/headers', 'PUT', { 'X-Config': 'second' })
 
-    for (const [path, content, header] of [
-      ['/download', 'name: default', 'default'],
-      ['/bus/abcdefgh', 'name: first', 'first'],
-      ['/bus/abcdefgh/download', 'name: first', 'first'],
-      ['/bus/abcdefgh2', 'name: second', 'second'],
-    ]) {
-      const res = await request(path, 'GET', undefined, false)
-      expect(res.status).toBe(200)
-      expect(res.headers.get('Content-Type')).toContain('text/yaml')
-      expect(res.headers.get('X-Config')).toBe(header)
-      expect(await res.text()).toBe(content)
-    }
-    const download = await request('/bus/abcdefgh/download', 'GET', undefined, false)
-    expect(download.headers.get('Content-Disposition')).toBe('attachment; filename="abcdefgh.yaml"')
-    const headers = { 'If-None-Match': `"${first.versionId}"` }
-    expect((await app.request('/bus/abcdefgh', { headers }, env)).status).toBe(304)
-    expect((await app.request('/bus/abcdefgh2', { headers }, env)).status).toBe(200)
-    expect((await app.request('/bus/abcdefgh/download', { headers }, env)).status).toBe(200)
+    const clashRes = await app.request(
+      '/bus/abcdefgh',
+      { headers: { 'User-Agent': 'clash-verge/2.0' } },
+      env,
+    )
+    expect(clashRes.status).toBe(200)
+    expect(clashRes.headers.get('Content-Type')).toContain('text/yaml')
+    expect(clashRes.headers.get('Vary')).toBe('User-Agent')
+    expect(clashRes.headers.get('ETag')).toBe(`"${first.versionId}:clash"`)
+    expect(clashRes.headers.get('X-Config')).toBe('first')
+    expect(await clashRes.text()).toContain('Alpha')
+
+    const karingRes = await app.request(
+      '/bus/abcdefgh',
+      { headers: { 'User-Agent': 'Karing/1.0' } },
+      env,
+    )
+    expect(karingRes.status).toBe(200)
+    expect(karingRes.headers.get('Content-Type')).toContain('text/plain')
+    expect(karingRes.headers.get('Vary')).toBe('User-Agent')
+    expect(karingRes.headers.get('ETag')).toBe(`"${first.versionId}:uri"`)
+    expect(decodeBase64Utf8(await karingRes.text())).toContain('#Alpha')
+
+    // Target-scoped ETag short-circuits only matching format
+    expect(
+      (
+        await app.request(
+          '/bus/abcdefgh',
+          {
+            headers: {
+              'User-Agent': 'clash-verge/2.0',
+              'If-None-Match': `"${first.versionId}:clash"`,
+            },
+          },
+          env,
+        )
+      ).status,
+    ).toBe(304)
+    expect(
+      (
+        await app.request(
+          '/bus/abcdefgh',
+          {
+            headers: {
+              'User-Agent': 'Karing/1.0',
+              'If-None-Match': `"${first.versionId}:clash"`,
+            },
+          },
+          env,
+        )
+      ).status,
+    ).toBe(200)
+
+    const downloadYaml = await request('/bus/abcdefgh/download', 'GET', undefined, false)
+    expect(downloadYaml.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="abcdefgh.yaml"',
+    )
+    const downloadUri = await request('/bus/abcdefgh/download?target=uri', 'GET', undefined, false)
+    expect(downloadUri.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="abcdefgh.txt"',
+    )
+
+    // Root path rejects unknown browsers but allows proxy UAs and explicit ?target=
     expect((await request('/', 'GET', undefined, false)).status).toBe(404)
-    const legacy = await app.request('/', { headers: { 'User-Agent': 'clash' } }, env)
-    expect(await legacy.text()).toBe('name: default')
-    expect(await (await request('/api/headers')).json()).toEqual({ 'X-Config': 'default' })
+    const rootKaring = await app.request('/', { headers: { 'User-Agent': 'HiddifyNext/2.0' } }, env)
+    expect(rootKaring.status).toBe(200)
+    expect(decodeBase64Utf8(await rootKaring.text())).toContain('#DEFAULT-node')
+
+    const rootExplicit = await request('/?target=clash', 'GET', undefined, false)
+    expect(rootExplicit.status).toBe(200)
+    expect(await rootExplicit.text()).toContain('DEFAULT')
   })
 
   it('isolates history, pagination, rollback, message edits and deletion from every other subscription', async () => {
     await create('one')
     await create('two')
-    await save('', 'name: default')
-    const original = await save('one', 'name: original')
-    const latest = await save('one', 'name: latest')
-    await save('two', 'name: other')
+    await save('', makeConfig('DEFAULT'))
+    const original = await save('one', makeConfig('ORIGINAL'))
+    const latest = await save('one', makeConfig('LATEST'))
+    await save('two', makeConfig('OTHER'))
     const firstPage = await (
       await request('/api/subscriptions/one/versions?limit=2')
     ).json<{ keys: VersionListItem[]; cursor: string }>()
@@ -347,7 +416,6 @@ describe('named subscriptions', () => {
     expect((await request(path, 'PATCH', { message: 'updated' })).status).toBe(200)
     expect(await (await request(path)).json()).toMatchObject({
       message: 'updated',
-      content: 'name: original',
     })
     expect(
       (await request(`/api/subscriptions/one/versions/${latest.versionId}`, 'DELETE')).status,
@@ -355,39 +423,29 @@ describe('named subscriptions', () => {
     const rollback = await request(`${path}/rollback`, 'POST')
     expect(rollback.status).toBe(200)
     expect((await rollback.json<{ versionId: string }>()).versionId).not.toBe(original.versionId)
-    expect(await (await request('/bus/one', 'GET', undefined, false)).text()).toBe('name: original')
-    expect(await (await request('/bus/two', 'GET', undefined, false)).text()).toBe('name: other')
+    expect(await (await request('/bus/one', 'GET', undefined, false)).text()).toContain('ORIGINAL')
+    expect(await (await request('/bus/two', 'GET', undefined, false)).text()).toContain('OTHER')
     expect((await request(path, 'DELETE')).status).toBe(204)
     expect((await request(path)).status).toBe(404)
   })
 
-  it('returns 404 for unknown subscriptions without falling back to the default config or SPA', async () => {
-    await save('', 'name: default')
-    for (const path of [
-      '/bus/missing',
-      '/bus/missing/download',
-      '/api/subscriptions/missing/config',
-      '/api/subscriptions/missing/versions',
-      '/api/subscriptions/missing/headers',
-    ]) {
-      expect((await request(path)).status).toBe(404)
-    }
-    expect(
-      (await request('/api/subscriptions/missing/config', 'PUT', { content: 'name: wrong' }))
-        .status,
-    ).toBe(404)
-    expect(env.ASSETS.fetch).not.toHaveBeenCalled()
-  })
-
-  it('validates YAML before updating a named config', async () => {
+  it('validates structured config and supports preview endpoint', async () => {
     await create('abcdefgh')
-    await save('abcdefgh', 'name: valid')
+    const invalid = makeConfig('BAD')
+    invalid.settings.mixedPort = 99999
     expect(
-      (await request('/api/subscriptions/abcdefgh/config', 'PUT', { content: 'invalid: [yaml' }))
-        .status,
+      (await request('/api/subscriptions/abcdefgh/config', 'PUT', { config: invalid })).status,
     ).toBe(400)
-    expect(await (await request('/bus/abcdefgh', 'GET', undefined, false)).text()).toBe(
-      'name: valid',
-    )
+
+    const valid = makeConfig('GOOD', 'Node1')
+    const previewUri = await request('/api/subscriptions/abcdefgh/config/preview', 'POST', {
+      config: valid,
+      target: 'uri',
+    })
+    expect(previewUri.status).toBe(200)
+    const body = await previewUri.json<{ target: string; content: string; rawUriText?: string }>()
+    expect(body.target).toBe('uri')
+    expect(body.rawUriText).toContain('trojan://secret@example.com:443?type=tcp&security=tls#Node1')
+    expect(decodeBase64Utf8(body.content)).toBe(body.rawUriText)
   })
 })

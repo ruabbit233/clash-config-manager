@@ -1,5 +1,14 @@
 import { AuthError, handleAuthError } from './auth'
-import type { HeadersConfig, Subscription, VersionListItem, VersionSnapshot } from '@shared/types'
+import type {
+  ConfigApiResponse,
+  HeadersConfig,
+  PreviewApiResponse,
+  Subscription,
+  SubscriptionConfig,
+  SubscriptionTarget,
+  VersionListItem,
+  VersionSnapshot,
+} from '@shared/types'
 
 export class ApiError extends Error {
   readonly status: number
@@ -17,11 +26,7 @@ export interface LoginResponse {
   token: string
   expiresAt: string
 }
-export interface ConfigResponse {
-  content: string
-  versionId: string
-  updatedAt: string
-}
+export type ConfigResponse = ConfigApiResponse
 export interface SaveConfigResponse {
   versionId: string
   contentHash: string
@@ -54,6 +59,12 @@ export class ApiClient {
 
   get downloadPath(): string {
     return this.subscription ? `${this.publicPath}/download` : '/download'
+  }
+
+  publicUrlWithTarget(target?: SubscriptionTarget): string {
+    const url = new URL(this.publicPath, window.location.origin)
+    if (target) url.searchParams.set('target', target)
+    return url.href
   }
 
   private get configBase(): string {
@@ -146,10 +157,20 @@ export class ApiClient {
     return this.fetch<ConfigResponse>(`${this.configBase}/config`)
   }
 
-  async saveConfig(content: string, message?: string): Promise<SaveConfigResponse> {
+  async saveConfig(config: SubscriptionConfig, message?: string): Promise<SaveConfigResponse> {
     return this.fetch<SaveConfigResponse>(`${this.configBase}/config`, {
       method: 'PUT',
-      body: JSON.stringify({ content, message }),
+      body: JSON.stringify({ config, message }),
+    })
+  }
+
+  async previewConfig(
+    config: SubscriptionConfig,
+    target: SubscriptionTarget,
+  ): Promise<PreviewApiResponse> {
+    return this.fetch<PreviewApiResponse>(`${this.configBase}/config/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ config, target }),
     })
   }
 

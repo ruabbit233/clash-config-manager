@@ -61,3 +61,11 @@ export const iconWand = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M14 
 export const iconCopy = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="6" y="6" width="11" height="11" rx="1.5"/><path d="M14 6V4.5A1.5 1.5 0 0012.5 3H4.5A1.5 1.5 0 003 4.5v8A1.5 1.5 0 004.5 14H6"/></svg>`
 
 export const iconClockArrow = `<svg viewBox="0 0 20 20" fill="none" ${s}><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg>`
+
+export const iconServer = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="3" y="3" width="14" height="6" rx="1.5"/><rect x="3" y="11" width="14" height="6" rx="1.5"/><circle cx="6.5" cy="6" r="0.8" fill="currentColor" stroke="none"/><circle cx="6.5" cy="14" r="0.8" fill="currentColor" stroke="none"/></svg>`
+
+export const iconSliders = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M4 5h8M15 5h1M4 10h2M9 10h7M4 15h10M17 15h0"/><circle cx="13.5" cy="5" r="1.5"/><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="15" r="1.5"/></svg>`
+
+export const iconUpload = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M10 13V3m0 0L7 6m3-3l3 3M4 17h12"/></svg>`
+
+export const iconDuplicate = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M4 13H3.5A1.5 1.5 0 012 11.5v-8A1.5 1.5 0 013.5 2h8A1.5 1.5 0 0113 3.5V4"/></svg>`

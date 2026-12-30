@@ -1,3 +1,4 @@
+import { createDefaultSubscriptionConfig } from '@shared/schema'
 import type {
   CurrentPointer,
   HeadersConfig,
@@ -317,9 +318,12 @@ export const createSubscription = async (
     createdAt: new Date().toISOString(),
   }
   // Publish metadata only after the initial configuration is ready.
-  await saveVersion(kv, 'proxies: []\nproxy-groups: []\nrules: []\n', 'Create subscription', {
-    subscription: path,
-  })
+  await saveVersion(
+    kv,
+    JSON.stringify(createDefaultSubscriptionConfig(), null, 2),
+    'Create subscription',
+    { subscription: path },
+  )
   await kv.put(`${STORAGE_CONFIG.SUBSCRIPTION_META_PREFIX}${path}`, JSON.stringify(subscription), {
     metadata: subscription,
   })

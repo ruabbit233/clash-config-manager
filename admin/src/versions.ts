@@ -227,7 +227,8 @@ export function createVersionsPage(): Page {
           try {
             const [snapshot, current] = await Promise.all([api.getVersion(v.id), api.getConfig()])
             const isCurrent = current.versionId === v.id
-            const identicalToCurrent = !isCurrent && current.content === snapshot.content
+            const identicalToCurrent =
+              !isCurrent && JSON.stringify(current.config, null, 2) === snapshot.content
             const diffPatch = ''
 
             const action = await showVersionPreview({

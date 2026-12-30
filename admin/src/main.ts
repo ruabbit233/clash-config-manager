@@ -3,7 +3,8 @@ import './styles/base.css'
 import './styles/layout.css'
 import './styles/components.css'
 import './styles/login.css'
-import './styles/editor.css'
+import './styles/nodes.css'
+import './styles/rules.css'
 import './styles/versions.css'
 import './styles/headers.css'
 import './styles/responsive.css'
@@ -11,7 +12,8 @@ import './styles/sprint2.css'
 import { ApiClient, ApiError } from './api'
 import { getToken, isAuthenticated, clearToken } from './auth'
 import { createLoginPage } from './login'
-import { createEditorPage } from './editor'
+import { createNodesPage } from './nodes'
+import { createRulesPage } from './rules'
 import { createVersionsPage } from './versions'
 import { createHeadersPage } from './headers'
 import type { Page } from './page'
@@ -19,7 +21,15 @@ import type { Subscription } from '@shared/types'
 import { t } from './i18n'
 import { showConfirm, showPrompt, showSubscriptionDialog } from './modal'
 import { showToast } from './toast'
-import { iconShield, iconCode, iconClock, iconList, iconLogout, iconMenu } from './icons'
+import {
+  iconShield,
+  iconServer,
+  iconSliders,
+  iconClock,
+  iconList,
+  iconLogout,
+  iconMenu,
+} from './icons'
 import { getElementById } from './dom'
 
 const app = getElementById<HTMLDivElement>('app')
@@ -45,12 +55,20 @@ const layout = `
         <button id="subscription-delete" class="btn btn-ghost btn-sm" disabled>${t.subscriptions.delete}</button>
         <button id="subscription-copy" class="btn btn-ghost btn-sm">${t.subscriptions.copy}</button>
       </div>
+      <div class="subscription-copy-row">
+        <button id="subscription-copy-clash" class="btn btn-secondary btn-sm">${t.subscriptions.copyClash}</button>
+        <button id="subscription-copy-uri" class="btn btn-secondary btn-sm">${t.subscriptions.copyUri}</button>
+      </div>
       <code id="subscription-path"></code>
     </div>
     <nav class="sidebar-nav">
-      <a href="#/editor" class="nav-item" data-target="editor">
-        <span class="nav-icon">${iconCode}</span>
-        <span>${t.nav.editor}</span>
+      <a href="#/nodes" class="nav-item" data-target="nodes">
+        <span class="nav-icon">${iconServer}</span>
+        <span>${t.nav.nodes}</span>
+      </a>
+      <a href="#/rules" class="nav-item" data-target="rules">
+        <span class="nav-icon">${iconSliders}</span>
+        <span>${t.nav.rules}</span>
       </a>
       <a href="#/versions" class="nav-item" data-target="versions">
         <span class="nav-icon">${iconClock}</span>
@@ -124,7 +142,7 @@ const renderSubscriptions = () => {
   subscriptionSelect.value = selectedSubscription
   subscriptionPath.textContent = api.publicPath
   updateSubscriptionControls()
-  const target = window.location.hash.slice(2) || 'editor'
+  const target = window.location.hash.slice(2) || 'nodes'
   updateHeaderTitle(target)
 }
 
@@ -156,10 +174,10 @@ const selectSubscription = (path: string, openEditor = false) => {
   // Each mounted page keeps its own client, including while requests are in flight.
   api = new ApiClient('', getToken, path)
   renderSubscriptions()
-  if (openEditor && window.location.hash !== '#/editor') {
+  if (openEditor && window.location.hash !== '#/nodes') {
     currentPage?.unmount()
     currentPage = null
-    window.location.hash = '#/editor'
+    window.location.hash = '#/nodes'
   } else {
     router()
   }
@@ -264,8 +282,26 @@ subscriptionDelete.addEventListener('click', async () => {
 
 getElementById<HTMLButtonElement>('subscription-copy').addEventListener('click', async () => {
   try {
-    await navigator.clipboard.writeText(new URL(api.publicPath, window.location.origin).href)
+    await navigator.clipboard.writeText(api.publicUrlWithTarget())
     showToast(t.subscriptions.copied, 'success')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error')
+  }
+})
+
+getElementById<HTMLButtonElement>('subscription-copy-clash').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(api.publicUrlWithTarget('clash'))
+    showToast(t.subscriptions.copiedClash, 'success')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error')
+  }
+})
+
+getElementById<HTMLButtonElement>('subscription-copy-uri').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(api.publicUrlWithTarget('uri'))
+    showToast(t.subscriptions.copiedUri, 'success')
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error), 'error')
   }
@@ -317,7 +353,8 @@ function updateNav(activeId: string) {
 
 function updateHeaderTitle(target: string) {
   const titles: Record<string, string> = {
-    editor: t.nav.editor,
+    nodes: t.nav.nodes,
+    rules: t.nav.rules,
     versions: t.nav.versions,
     headers: t.nav.headers,
   }
@@ -325,7 +362,7 @@ function updateHeaderTitle(target: string) {
 }
 
 function router() {
-  const hash = window.location.hash || '#/editor'
+  const hash = window.location.hash || '#/nodes'
   closeSidebar()
 
   if (!isAuthenticated() && hash !== '#/login') {
@@ -351,12 +388,20 @@ function router() {
   header.style.display = ''
   mainContent.classList.remove('app-content--login')
 
-  if (hash === '#/editor' || hash === '#/') {
-    updateNav('editor')
-    updateHeaderTitle('editor')
-    setContentMode('pane')
+  if (hash === '#/nodes' || hash === '#/' || hash === '#/editor') {
+    updateNav('nodes')
+    updateHeaderTitle('nodes')
+    setContentMode('flow')
     currentPage?.unmount()
-    const page = createEditorPage()
+    const page = createNodesPage()
+    page.mount(mainContent, api)
+    currentPage = page
+  } else if (hash === '#/rules') {
+    updateNav('rules')
+    updateHeaderTitle('rules')
+    setContentMode('flow')
+    currentPage?.unmount()
+    const page = createRulesPage()
     page.mount(mainContent, api)
     currentPage = page
   } else if (hash === '#/versions') {
@@ -376,7 +421,7 @@ function router() {
     page.mount(mainContent, api)
     currentPage = page
   } else {
-    window.location.hash = '#/editor'
+    window.location.hash = '#/nodes'
   }
 }
 
@@ -389,7 +434,7 @@ function hasUnsavedChanges(): boolean {
   return currentPage?.isDirty() ?? false
 }
 
-let currentHash = window.location.hash || '#/editor'
+let currentHash = window.location.hash || '#/nodes'
 let pendingNavigation: string | null = null
 
 async function navigateTo(newHash: string): Promise<void> {
@@ -415,11 +460,12 @@ function setupNavigationGuards() {
       e.preventDefault()
       const target = link.getAttribute('data-target')!
       const hashMap: Record<string, string> = {
-        editor: '#/editor',
+        nodes: '#/nodes',
+        rules: '#/rules',
         versions: '#/versions',
         headers: '#/headers',
       }
-      navigateTo(hashMap[target] || '#/editor')
+      navigateTo(hashMap[target] || '#/nodes')
     })
   })
 }
@@ -427,7 +473,7 @@ function setupNavigationGuards() {
 setupNavigationGuards()
 
 window.addEventListener('hashchange', async () => {
-  const newHash = window.location.hash || '#/editor'
+  const newHash = window.location.hash || '#/nodes'
 
   if (pendingNavigation === newHash) {
     pendingNavigation = null

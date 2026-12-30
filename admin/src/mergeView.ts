@@ -1,7 +1,6 @@
 import { MergeView } from '@codemirror/merge'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { yaml } from '@codemirror/lang-yaml'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { iconCopy, iconX } from './icons'
 import { t } from './i18n'
@@ -17,12 +16,7 @@ export interface MergeViewOptions {
   closeLabel?: string
 }
 
-const READONLY_EXTENSIONS = [
-  yaml(),
-  oneDark,
-  EditorView.editable.of(false),
-  EditorState.readOnly.of(true),
-]
+const READONLY_EXTENSIONS = [oneDark, EditorView.editable.of(false), EditorState.readOnly.of(true)]
 
 export function renderMergeView(opts: MergeViewOptions): void {
   const overlay = document.createElement('div')
