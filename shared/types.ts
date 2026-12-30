@@ -58,6 +58,8 @@ export interface VlessNode extends BaseProxyNode {
   alpn?: string[]
   realityPublicKey?: string
   realityShortId?: string
+  supportX25519Mlkem768?: boolean
+  encryption?: string
   wsPath?: string
   wsHost?: string
   grpcServiceName?: string
@@ -193,6 +195,7 @@ export interface RulePresetSettings {
   aiProxy: boolean
   rejectAds: boolean
   ruleSetMirror?: string
+  realityX25519Mlkem768?: boolean
 }
 
 export interface BasicProxySettings {

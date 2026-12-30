@@ -140,6 +140,7 @@ export function createRulesPage(): Page {
             </label>
             <p class="rules-hint">${t.rules.ruleModeHint}</p>
             <label class="form-checkbox"><input id="preset-applications" type="checkbox" /><span>${t.rules.presetApplications}</span></label>
+            <label class="form-checkbox"><input id="clash-reality-pq" type="checkbox" /><span>${t.rules.clashRealityPqLabel}</span></label>
             <div class="rules-divider"></div>
             <h4 class="rules-subsection-title">${t.rules.dnsTitle}</h4>
             <div class="rules-check-row">
@@ -260,6 +261,7 @@ export function createRulesPage(): Page {
       const presetMirrorCustomWrap = getElementById<HTMLLabelElement>('preset-mirror-custom-wrap')
       const presetMirrorCustom = getElementById<HTMLInputElement>('preset-mirror-custom')
       const presetApplications = getElementById<HTMLInputElement>('preset-applications')
+      const clashRealityPq = getElementById<HTMLInputElement>('clash-reality-pq')
 
       const sbRuleMode = getElementById<HTMLSelectElement>('sb-rule-mode')
       const sbMirror = getElementById<HTMLSelectElement>('sb-mirror')
@@ -403,6 +405,7 @@ export function createRulesPage(): Page {
         presetAi.checked = currentConfig.rulePresets.aiProxy
         presetRejectAds.checked = currentConfig.rulePresets.rejectAds
         presetApplications.checked = currentConfig.rulePresets.applicationsDirect
+        clashRealityPq.checked = Boolean(currentConfig.rulePresets.realityX25519Mlkem768)
         presetApple.checked = currentConfig.rulePresets.appleDirect
         presetCnDirect.checked = currentConfig.rulePresets.cnDirect
         presetProxyDomains.checked = currentConfig.rulePresets.proxyDomains
@@ -517,6 +520,7 @@ export function createRulesPage(): Page {
           aiProxy: presetAi.checked,
           rejectAds: presetRejectAds.checked,
           ruleSetMirror: mirrorValue || DEFAULT_RULESET_MIRROR,
+          realityX25519Mlkem768: clashRealityPq.checked,
         }
         next.singbox = {
           ruleSetMode: sbRuleMode.value as SingboxRuleSetMode,
@@ -599,6 +603,7 @@ export function createRulesPage(): Page {
         presetAi,
         presetRejectAds,
         presetApplications,
+        clashRealityPq,
         presetApple,
         presetCnDirect,
         presetProxyDomains,

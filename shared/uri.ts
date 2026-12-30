@@ -114,6 +114,18 @@ const parseVlessUri = (raw: string): VlessNode | null => {
     if (pbk) node.realityPublicKey = pbk
     const sid = asNonEmpty(params.get('sid'))
     if (sid) node.realityShortId = sid
+    const pqRaw =
+      params.get('support-x25519mlkem768') ??
+      params.get('support_x25519mlkem768') ??
+      params.get('x25519mlkem768')
+    if (parseBoolParam(pqRaw)) {
+      node.supportX25519Mlkem768 = true
+    }
+  }
+
+  const encryption = asNonEmpty(params.get('encryption'))
+  if (encryption && encryption.toLowerCase() !== 'none') {
+    node.encryption = encryption
   }
 
   if (network === 'ws') {
@@ -434,7 +446,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
     case 'vless': {
       const security = node.realityPublicKey ? 'reality' : node.tls ? 'tls' : 'none'
       const query = buildQuery([
-        ['encryption', 'none'],
+        ['encryption', node.encryption || 'none'],
         ['type', node.network],
         ['security', security],
         ['flow', node.flow],
@@ -444,6 +456,10 @@ export const serializeProxyUri = (node: ProxyNode): string => {
         ['allowInsecure', node.skipCertVerify ? '1' : undefined],
         ['pbk', node.realityPublicKey],
         ['sid', node.realityShortId],
+        [
+          'support-x25519mlkem768',
+          node.realityPublicKey && node.supportX25519Mlkem768 ? 'true' : undefined,
+        ],
         [
           'path',
           node.network === 'ws'

@@ -86,6 +86,7 @@ export const createDefaultSubscriptionConfig = (): SubscriptionConfig => ({
     aiProxy: true,
     rejectAds: false,
     ruleSetMirror: DEFAULT_RULESET_MIRROR,
+    realityX25519Mlkem768: false,
   },
   customRules: [],
   nodes: [],
@@ -308,6 +309,10 @@ const validateRulePresets = (raw: unknown, errors: string[]): RulePresetSettings
     aiProxy: asBoolean(raw.aiProxy, defaults.aiProxy),
     rejectAds: asBoolean(raw.rejectAds, defaults.rejectAds),
     ruleSetMirror,
+    realityX25519Mlkem768: asBoolean(
+      raw.realityX25519Mlkem768,
+      Boolean(defaults.realityX25519Mlkem768),
+    ),
   }
 }
 
@@ -463,6 +468,13 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (pk) node.realityPublicKey = pk
       const sid = asOptionalString(item.realityShortId)
       if (sid) node.realityShortId = sid
+      if (typeof item.supportX25519Mlkem768 === 'boolean') {
+        node.supportX25519Mlkem768 = item.supportX25519Mlkem768
+      }
+      const encryption = asOptionalString(item.encryption)
+      if (encryption && encryption.toLowerCase() !== 'none') {
+        node.encryption = encryption
+      }
       copyOptionalTransport(node, item, true)
       const pe = asOptionalString(item.packetEncoding)
       if (pe) node.packetEncoding = pe

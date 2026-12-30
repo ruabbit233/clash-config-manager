@@ -175,6 +175,51 @@ describe('Clash YAML renderer compatibility', () => {
     expect(rules[rules.length - 1]).toBe('MATCH,PROXY')
   })
 
+  it('emits VLESS X25519MLKEM768 and PQ encryption with global toggle and per-node override', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.rulePresets.realityX25519Mlkem768 = true
+    config.nodes = [
+      {
+        id: 'n1',
+        name: 'Inherit PQ',
+        type: 'vless',
+        server: '1.1.1.1',
+        port: 443,
+        enabled: true,
+        uuid: 'u1',
+        network: 'tcp',
+        tls: true,
+        realityPublicKey: 'pk1',
+        realityShortId: 's1',
+        encryption: 'mlkem768x25519plus.native.1rtt.key',
+      },
+      {
+        id: 'n2',
+        name: 'Opt Out PQ',
+        type: 'vless',
+        server: '2.2.2.2',
+        port: 443,
+        enabled: true,
+        uuid: 'u2',
+        network: 'tcp',
+        tls: true,
+        realityPublicKey: 'pk2',
+        supportX25519Mlkem768: false,
+      },
+    ]
+
+    const parsed = parseYaml(renderClashYaml(config)) as {
+      proxies: Array<{
+        name: string
+        encryption?: string
+        'reality-opts': Record<string, unknown>
+      }>
+    }
+    expect(parsed.proxies[0].encryption).toBe('mlkem768x25519plus.native.1rtt.key')
+    expect(parsed.proxies[0]['reality-opts']['support-x25519mlkem768']).toBe(true)
+    expect(parsed.proxies[1]['reality-opts']['support-x25519mlkem768']).toBeUndefined()
+  })
+
   it('supports rejectAds toggle and custom ruleSetMirror URLs', () => {
     const config = createDefaultSubscriptionConfig()
     config.rulePresets.rejectAds = true

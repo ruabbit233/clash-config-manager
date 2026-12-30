@@ -221,6 +221,27 @@ describe('proxy URI codec', () => {
     expect(imported.nodes[0].name).toBe('NodeA')
   })
 
+  it('parses and round-trips VLESS Reality X25519MLKEM768 and PQ encryption', () => {
+    const uri =
+      'vless://d50a0e06-b1f1-4e99-9861-6abfce5618f5@104.208.73.31:443?encryption=mlkem768x25519plus.native.1rtt.testkey&type=tcp&security=reality&flow=xtls-rprx-vision&sni=tesla.com&fp=chrome&pbk=pk-test&sid=ab12&support-x25519mlkem768=true#PQ-Reality'
+    const node = parseProxyUri(uri)
+    expect(node).toMatchObject({
+      type: 'vless',
+      name: 'PQ-Reality',
+      encryption: 'mlkem768x25519plus.native.1rtt.testkey',
+      supportX25519Mlkem768: true,
+    })
+    if (!node) return
+    const serialized = serializeProxyUri(node)
+    expect(serialized).toContain('support-x25519mlkem768=true')
+    expect(serialized).toContain('encryption=mlkem768x25519plus.native.1rtt.testkey')
+    expect(parseProxyUri(serialized)).toMatchObject({
+      type: 'vless',
+      encryption: 'mlkem768x25519plus.native.1rtt.testkey',
+      supportX25519Mlkem768: true,
+    })
+  })
+
   it('rejects non-URI input cleanly', () => {
     const result = importNodesFromText('proxies:\n  - name: NotSupported\n    type: vless\n')
     expect(result.nodes).toEqual([])

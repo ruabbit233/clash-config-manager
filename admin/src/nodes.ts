@@ -42,8 +42,13 @@ const getNodeBadges = (node: ProxyNode): string[] => {
   const badges: string[] = []
   if (node.type === 'vless') {
     badges.push(node.network.toUpperCase())
-    if (node.realityPublicKey) badges.push('Reality')
-    else if (node.tls) badges.push('TLS')
+    if (node.realityPublicKey) {
+      badges.push('Reality')
+      if (node.supportX25519Mlkem768) badges.push('MLKEM768')
+    } else if (node.tls) {
+      badges.push('TLS')
+    }
+    if (node.encryption && node.encryption.toLowerCase() !== 'none') badges.push('PQ-Enc')
     if (node.flow) badges.push(node.flow.replace(/^xtls-rprx-/, ''))
   } else if (node.type === 'trojan') {
     badges.push(node.network.toUpperCase(), 'TLS')

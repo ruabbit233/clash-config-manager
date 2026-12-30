@@ -12,7 +12,11 @@ const AUTO_GROUP_NAME = '自动选择'
 const FALLBACK_GROUP_NAME = '故障转移'
 const TEST_URL = 'http://www.gstatic.com/generate_204'
 
-const serializeClashProxy = (name: string, node: ProxyNode): Record<string, unknown> => {
+const serializeClashProxy = (
+  name: string,
+  node: ProxyNode,
+  globalRealityPq: boolean,
+): Record<string, unknown> => {
   const out: Record<string, unknown> = {
     name,
     type: node.type,
@@ -31,9 +35,18 @@ const serializeClashProxy = (name: string, node: ProxyNode): Record<string, unkn
       if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
+      if (node.encryption && node.encryption.toLowerCase() !== 'none') {
+        out.encryption = node.encryption
+      }
       if (node.realityPublicKey) {
-        const reality: Record<string, string> = { 'public-key': node.realityPublicKey }
+        const reality: Record<string, string | boolean> = { 'public-key': node.realityPublicKey }
         if (node.realityShortId) reality['short-id'] = node.realityShortId
+        if (
+          node.supportX25519Mlkem768 === true ||
+          (globalRealityPq && node.supportX25519Mlkem768 !== false)
+        ) {
+          reality['support-x25519mlkem768'] = true
+        }
         out['reality-opts'] = reality
       }
       if (node.network === 'ws' && (node.wsPath || node.wsHost)) {
@@ -237,7 +250,8 @@ export const renderClashYaml = (config: SubscriptionConfig): string => {
     doc.dns = dns
   }
 
-  doc.proxies = namedNodes.map(({ name, node }) => serializeClashProxy(name, node))
+  const globalRealityPq = Boolean(config.rulePresets.realityX25519Mlkem768)
+  doc.proxies = namedNodes.map(({ name, node }) => serializeClashProxy(name, node, globalRealityPq))
 
   const mainGroupProxies: string[] = []
   const extraGroups: Array<Record<string, unknown>> = []

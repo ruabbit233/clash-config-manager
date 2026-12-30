@@ -96,6 +96,11 @@ const buildProtocolFields = (
     const alpn = makeInput(vless?.alpn?.join(',') ?? '', 'h2,http/1.1')
     const pk = makeInput(vless?.realityPublicKey ?? '', '留空表示普通 TLS')
     const sid = makeInput(vless?.realityShortId ?? '', '可选')
+    const supportPqCheck = makeCheckbox(
+      t.nodes.supportX25519Mlkem768Label,
+      vless?.supportX25519Mlkem768 ?? false,
+    )
+    const encryption = makeInput(vless?.encryption ?? '', 'none 或 mlkem768x25519plus...')
     const wsPath = makeInput(vless?.wsPath ?? vless?.httpUpgradePath ?? '', '/path')
     const wsHost = makeInput(vless?.wsHost ?? vless?.httpUpgradeHost ?? '', 'host.example.com')
     const grpcService = makeInput(vless?.grpcServiceName ?? '', 'grpc-service')
@@ -107,6 +112,9 @@ const buildProtocolFields = (
     const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
     const pkWrap = makeField(t.nodes.realityPkLabel, pk)
     const sidWrap = makeField(t.nodes.realitySidLabel, sid)
+    const pqWrap = supportPqCheck.wrap
+    pqWrap.classList.add('form-field--full')
+    const encryptionWrap = makeField(t.nodes.encryptionLabel, encryption, true)
     const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
     const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
     const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
@@ -125,6 +133,7 @@ const buildProtocolFields = (
       skipCert.wrap.hidden = !isTls
       pkWrap.hidden = !isTls
       sidWrap.hidden = !isTls
+      pqWrap.hidden = !isTls
     }
 
     pk.addEventListener('input', () => {
@@ -137,6 +146,7 @@ const buildProtocolFields = (
 
     container.append(
       makeField(t.nodes.uuidLabel, uuid, true),
+      encryptionWrap,
       makeField(t.nodes.networkLabel, network),
       makeField(t.nodes.packetEncodingLabel, packetEncoding),
       flowWrap,
@@ -147,6 +157,7 @@ const buildProtocolFields = (
       alpnWrap,
       pkWrap,
       sidWrap,
+      pqWrap,
       wsPathWrap,
       wsHostWrap,
       grpcWrap,
@@ -166,6 +177,8 @@ const buildProtocolFields = (
         tls: useTls,
       }
       if (net === 'tcp' && flow.value.trim()) node.flow = flow.value.trim()
+      const enc = encryption.value.trim()
+      if (enc && enc.toLowerCase() !== 'none') node.encryption = enc
       if (useTls) {
         if (sni.value.trim()) node.servername = sni.value.trim()
         if (skipCert.input.checked) node.skipCertVerify = true
@@ -175,6 +188,11 @@ const buildProtocolFields = (
         if (hasReality) {
           node.realityPublicKey = pk.value.trim()
           if (sid.value.trim()) node.realityShortId = sid.value.trim()
+          if (supportPqCheck.input.checked) {
+            node.supportX25519Mlkem768 = true
+          } else if (vless?.supportX25519Mlkem768 === true) {
+            node.supportX25519Mlkem768 = false
+          }
         }
       }
       if (net === 'ws') {
