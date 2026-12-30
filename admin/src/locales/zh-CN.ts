@@ -6,6 +6,12 @@ const locale = {
     closeMenu: '关闭菜单',
     logoutConfirm: '确定退出登录？',
     unsavedLeave: '有未保存的更改，确定离开？',
+    loadingConfig: '正在读取 KV 配置...',
+    loadingHeaders: '正在读取响应头...',
+    loadingPreview: '正在生成配置预览...',
+    loadingSubscriptions: '正在加载订阅列表...',
+    loadFailed: '数据加载失败',
+    retry: '重新加载',
   },
   nav: {
     nodes: '节点管理',

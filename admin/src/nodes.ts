@@ -1,9 +1,10 @@
-import { generateId } from '@shared/schema'
+import { createDefaultSubscriptionConfig, generateId } from '@shared/schema'
 import { serializeNodesToUriText, serializeProxyUri } from '@shared/uri'
 import type { ProxyNode, ProxyProtocol, SubscriptionConfig } from '@shared/types'
-import { ApiClient } from './api'
+import { ApiClient, ApiError } from './api'
 import { getElementById } from './dom'
 import { t } from './i18n'
+import { createLoadErrorCard, renderLoadingBar, renderNodeSkeletons } from './loading'
 import {
   iconArrowDown,
   iconArrowUp,
@@ -71,11 +72,15 @@ const getNodeBadges = (node: ProxyNode): string[] => {
 
 export function createNodesPage(): Page {
   let dirty = false
+  let unmounted = false
   let keyHandler: ((e: KeyboardEvent) => void) | null = null
 
   return {
     mount(container: HTMLElement, api: ApiClient): void {
       dirty = false
+      unmounted = false
+      let loadSeq = 0
+      let isLoading = true
       let currentConfig: SubscriptionConfig | null = null
       let searchText = ''
       let protocolFilter = ''
@@ -140,12 +145,22 @@ export function createNodesPage(): Page {
         dirtyBadge.hidden = !value
       }
 
+      const setLoading = (loading: boolean) => {
+        isLoading = loading
+        importBtn.disabled = loading
+        addBtn.disabled = loading
+        previewBtn.disabled = loading || !currentConfig
+        resetBtn.disabled = loading
+        saveBtn.disabled = loading || !currentConfig
+        enableAllBtn.disabled = loading || !currentConfig
+        disableAllBtn.disabled = loading || !currentConfig
+        copyAllBtn.disabled = loading || !currentConfig
+        searchInput.disabled = loading
+        protocolSelect.disabled = loading
+      }
+
       const render = () => {
-        if (!currentConfig) {
-          listEl.innerHTML = `<div class="nodes-empty card">${t.versions.loading}</div>`
-          summaryEl.textContent = ''
-          return
-        }
+        if (isLoading || !currentConfig) return
 
         const total = currentConfig.nodes.length
         const enabled = currentConfig.nodes.filter((n) => n.enabled !== false).length
@@ -321,13 +336,37 @@ export function createNodesPage(): Page {
       }
 
       const load = async () => {
+        const seq = ++loadSeq
+        currentConfig = null
+        setLoading(true)
+        summaryEl.innerHTML = `<span class="loading-spinner loading-spinner--sm" aria-hidden="true"></span> ${t.versions.loading}`
+        listEl.classList.remove('fade-in-panel')
+        listEl.innerHTML = `${renderLoadingBar(t.app.loadingConfig)}${renderNodeSkeletons(4)}`
+
         try {
           const res = await api.getConfig()
+          if (unmounted || seq !== loadSeq) return
           currentConfig = cloneConfig(res.config)
           setDirty(false)
+          setLoading(false)
           render()
+          listEl.classList.add('fade-in-panel')
         } catch (error) {
-          showToast(error instanceof Error ? error.message : String(error), 'error')
+          if (unmounted || seq !== loadSeq) return
+          if (error instanceof ApiError && error.status === 404) {
+            currentConfig = createDefaultSubscriptionConfig()
+            setDirty(false)
+            setLoading(false)
+            render()
+            listEl.classList.add('fade-in-panel')
+            return
+          }
+          const message = error instanceof Error ? error.message : String(error)
+          summaryEl.textContent = ''
+          listEl.innerHTML = ''
+          listEl.appendChild(createLoadErrorCard(message, () => void load()))
+          setLoading(false)
+          showToast(message, 'error')
         }
       }
 
@@ -435,10 +474,10 @@ export function createNodesPage(): Page {
       }
       document.addEventListener('keydown', keyHandler)
 
-      render()
       void load()
     },
     unmount(): void {
+      unmounted = true
       if (keyHandler) {
         document.removeEventListener('keydown', keyHandler)
         keyHandler = null

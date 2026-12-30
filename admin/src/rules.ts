@@ -4,6 +4,7 @@ import {
   RULESET_MIRROR_PRESETS,
   SINGBOX_MIRROR_PRESETS,
   cleanCustomRuleValue,
+  createDefaultSubscriptionConfig,
   validateCustomRuleValue,
 } from '@shared/schema'
 import type {
@@ -14,11 +15,12 @@ import type {
   SingboxRuleSetMode,
   SubscriptionConfig,
 } from '@shared/types'
-import { ApiClient } from './api'
+import { ApiClient, ApiError } from './api'
 import { createCustomRulesEditor, showBulkRuleModal } from './customRulesEditor'
 import { getElementById } from './dom'
 import { t } from './i18n'
 import { iconEye, iconPlus, iconRefresh, iconSave, iconTrash, iconUpload } from './icons'
+import { createLoadErrorCard, renderLoadingBar, renderRulesSkeleton } from './loading'
 import { showConfirm, showPrompt } from './modal'
 import type { Page } from './page'
 import { showPreviewModal } from './previewModal'
@@ -37,11 +39,14 @@ const linesToArray = (text: string): string[] =>
 
 export function createRulesPage(): Page {
   let dirty = false
+  let unmounted = false
   let keyHandler: ((e: KeyboardEvent) => void) | null = null
 
   return {
     mount(container: HTMLElement, api: ApiClient): void {
       dirty = false
+      unmounted = false
+      let loadSeq = 0
       let currentConfig: SubscriptionConfig | null = null
 
       container.innerHTML = `
@@ -57,6 +62,9 @@ export function createRulesPage(): Page {
               <button id="rules-save" class="btn btn-primary">${iconSave} ${t.rules.save}</button>
             </div>
           </div>
+
+          <div id="rules-loading"></div>
+          <div id="rules-body" class="rules-body" hidden>
 
           <section class="rules-card card">
             <h3 class="rules-section-title">${t.rules.basicTitle}</h3>
@@ -231,9 +239,12 @@ export function createRulesPage(): Page {
               </label>
             </div>
           </section>
+          </div>
         </div>
       `
 
+      const rulesLoading = getElementById<HTMLDivElement>('rules-loading')
+      const rulesBody = getElementById<HTMLDivElement>('rules-body')
       const dirtyBadge = getElementById<HTMLSpanElement>('rules-dirty-badge')
       const previewBtn = getElementById<HTMLButtonElement>('rules-preview')
       const previewSbBtn = getElementById<HTMLButtonElement>('rules-preview-sb')
@@ -548,14 +559,52 @@ export function createRulesPage(): Page {
         return next
       }
 
+      const setLoading = (loading: boolean) => {
+        const hasConfig = currentConfig !== null
+        previewBtn.disabled = loading || !hasConfig
+        previewSbBtn.disabled = loading || !hasConfig
+        resetBtn.disabled = loading
+        saveBtn.disabled = loading || !hasConfig
+      }
+
       const load = async () => {
+        const seq = ++loadSeq
+        currentConfig = null
+        setLoading(true)
+        rulesBody.hidden = true
+        rulesBody.classList.remove('fade-in-panel')
+        rulesLoading.hidden = false
+        rulesLoading.innerHTML = `${renderLoadingBar(t.app.loadingConfig)}${renderRulesSkeleton()}`
+
         try {
           const res = await api.getConfig()
+          if (unmounted || seq !== loadSeq) return
           currentConfig = cloneConfig(res.config)
           populateForm()
           setDirty(false)
+          rulesLoading.hidden = true
+          rulesLoading.innerHTML = ''
+          rulesBody.hidden = false
+          rulesBody.classList.add('fade-in-panel')
+          setLoading(false)
         } catch (error) {
-          showToast(error instanceof Error ? error.message : String(error), 'error')
+          if (unmounted || seq !== loadSeq) return
+          if (error instanceof ApiError && error.status === 404) {
+            currentConfig = createDefaultSubscriptionConfig()
+            populateForm()
+            setDirty(false)
+            rulesLoading.hidden = true
+            rulesLoading.innerHTML = ''
+            rulesBody.hidden = false
+            rulesBody.classList.add('fade-in-panel')
+            setLoading(false)
+            return
+          }
+          const message = error instanceof Error ? error.message : String(error)
+          rulesLoading.innerHTML = ''
+          rulesLoading.appendChild(createLoadErrorCard(message, () => void load()))
+          setLoading(false)
+          showToast(message, 'error')
         }
       }
 
@@ -704,6 +753,7 @@ export function createRulesPage(): Page {
       void load()
     },
     unmount(): void {
+      unmounted = true
       if (keyHandler) {
         document.removeEventListener('keydown', keyHandler)
         keyHandler = null

@@ -2,6 +2,7 @@ import type { SubscriptionConfig, SubscriptionTarget } from '@shared/types'
 import { ApiClient } from './api'
 import { t } from './i18n'
 import { iconCopy } from './icons'
+import { renderLoadingBar } from './loading'
 import { createModal } from './modal'
 import { showToast } from './toast'
 
@@ -31,11 +32,21 @@ export const showPreviewModal = async (
   const btnRaw = makeTabBtn(t.nodes.previewTabRawUri)
   tabs.append(btnClash, btnSingbox, btnUri, btnRaw)
 
+  const loadingHost = document.createElement('div')
+  loadingHost.innerHTML = renderLoadingBar(t.app.loadingPreview)
+
   const pre = document.createElement('pre')
   pre.className = 'preview-output'
-  pre.textContent = t.versions.loading
-  modal.body.append(tabs, pre)
+  pre.hidden = true
+  modal.body.append(tabs, loadingHost, pre)
 
+  const copyBtn = document.createElement('button')
+  copyBtn.type = 'button'
+  copyBtn.className = 'btn btn-secondary'
+  copyBtn.disabled = true
+  copyBtn.innerHTML = `${iconCopy} ${t.nodes.previewCopy}`
+
+  let requestSeq = 0
   let currentText = ''
   let cachedClash: string | null = null
   let cachedSingbox: string | null = null
@@ -49,32 +60,47 @@ export const showPreviewModal = async (
   }
 
   const loadTab = async (tab: PreviewTab) => {
+    const seq = ++requestSeq
     for (const [key, btn] of Object.entries(tabButtons)) {
       btn.classList.toggle('is-active', key === tab)
     }
-    pre.textContent = t.versions.loading
+    loadingHost.hidden = false
+    pre.hidden = true
+    pre.classList.remove('fade-in-panel')
+    copyBtn.disabled = true
     try {
+      let nextText = ''
       if (tab === 'clash') {
         if (cachedClash === null) {
           cachedClash = (await api.previewConfig(config, 'clash')).content
         }
-        currentText = cachedClash
+        nextText = cachedClash
       } else if (tab === 'singbox') {
         if (cachedSingbox === null) {
           cachedSingbox = (await api.previewConfig(config, 'singbox')).content
         }
-        currentText = cachedSingbox
+        nextText = cachedSingbox
       } else {
         if (cachedUri === null) {
           const res = await api.previewConfig(config, 'uri')
           cachedUri = { base64: res.content, raw: res.rawUriText ?? '' }
         }
-        currentText = tab === 'uri' ? cachedUri.base64 : cachedUri.raw
+        nextText = tab === 'uri' ? cachedUri.base64 : cachedUri.raw
       }
+      if (seq !== requestSeq) return
+      currentText = nextText
       pre.textContent = currentText || '(空)'
+      loadingHost.hidden = true
+      pre.hidden = false
+      pre.classList.add('fade-in-panel')
+      copyBtn.disabled = !currentText
     } catch (error) {
+      if (seq !== requestSeq) return
       currentText = ''
       pre.textContent = error instanceof Error ? error.message : String(error)
+      loadingHost.hidden = true
+      pre.hidden = false
+      copyBtn.disabled = true
     }
   }
 
@@ -83,10 +109,6 @@ export const showPreviewModal = async (
   btnUri.addEventListener('click', () => void loadTab('uri'))
   btnRaw.addEventListener('click', () => void loadTab('raw'))
 
-  const copyBtn = document.createElement('button')
-  copyBtn.type = 'button'
-  copyBtn.className = 'btn btn-secondary'
-  copyBtn.innerHTML = `${iconCopy} ${t.nodes.previewCopy}`
   copyBtn.addEventListener('click', async () => {
     if (!currentText) return
     try {

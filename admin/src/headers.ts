@@ -3,16 +3,21 @@ import type { HeadersConfig } from '@shared/types'
 import { showToast } from './toast'
 import { t } from './i18n'
 import { iconSave, iconRefresh, iconPlus, iconTrash } from './icons'
+import { createLoadErrorCard, renderHeaderSkeletons, renderLoadingBar } from './loading'
 import { showConfirm } from './modal'
 import { getElementById, querySelectorRequired } from './dom'
 import type { Page } from './page'
 
 export function createHeadersPage(): Page {
   let headersDirty = false
+  let unmounted = false
 
   return {
     mount(container: HTMLElement, api: ApiClient): void {
       headersDirty = false
+      unmounted = false
+      let loadSeq = 0
+      let loaded = false
       container.innerHTML = `
     <div class="headers-page">
       <div class="headers-toolbar">
@@ -85,17 +90,37 @@ export function createHeadersPage(): Page {
         list.appendChild(row)
       }
 
+      const setLoading = (loading: boolean) => {
+        saveBtn.disabled = loading || !loaded
+        resetBtn.disabled = loading
+        addBtn.disabled = loading || !loaded
+      }
+
       const loadHeaders = async () => {
+        const seq = ++loadSeq
+        loaded = false
+        setLoading(true)
+        list.classList.remove('fade-in-panel')
+        list.innerHTML = `${renderLoadingBar(t.app.loadingHeaders)}${renderHeaderSkeletons(3)}`
         try {
-          list.innerHTML = ''
           const headers = await api.getHeaders()
+          if (unmounted || seq !== loadSeq) return
+          list.innerHTML = ''
           for (const [k, v] of Object.entries(headers)) {
             renderRow(k, v)
           }
           if (Object.keys(headers).length === 0) renderRow()
           headersDirty = false
+          loaded = true
+          list.classList.add('fade-in-panel')
+          setLoading(false)
         } catch (e: unknown) {
-          showToast(e instanceof Error ? e.message : String(e), 'error')
+          if (unmounted || seq !== loadSeq) return
+          const msg = e instanceof Error ? e.message : String(e)
+          list.innerHTML = ''
+          list.appendChild(createLoadErrorCard(msg, () => void loadHeaders()))
+          setLoading(false)
+          showToast(msg, 'error')
         }
       }
 
@@ -141,9 +166,11 @@ export function createHeadersPage(): Page {
         }
       })
 
-      loadHeaders()
+      void loadHeaders()
     },
-    unmount(): void {},
+    unmount(): void {
+      unmounted = true
+    },
     isDirty(): boolean {
       return headersDirty
     },

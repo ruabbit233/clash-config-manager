@@ -135,6 +135,12 @@ const updateSubscriptionControls = () => {
 }
 
 const renderSubscriptions = () => {
+  if (subscriptionsLoading && !subscriptionsLoaded) {
+    subscriptionSelect.replaceChildren(new Option(t.app.loadingSubscriptions, selectedSubscription))
+    subscriptionPath.textContent = api.publicPath
+    updateSubscriptionControls()
+    return
+  }
   const options = [new Option(t.subscriptions.defaultName, '')]
   const items = [...subscriptions.values()].sort((a, b) => a.name.localeCompare(b.name))
   for (const item of items) options.push(new Option(`${item.name} · ${item.path}`, item.path))
@@ -152,7 +158,7 @@ const renderSubscriptions = () => {
 const loadSubscriptions = async () => {
   if (subscriptionsLoaded || subscriptionsLoading) return
   subscriptionsLoading = true
-  updateSubscriptionControls()
+  renderSubscriptions()
   try {
     const items = await api.listSubscriptions()
     subscriptions.clear()
