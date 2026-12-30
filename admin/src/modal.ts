@@ -2,77 +2,108 @@ import { t } from './i18n'
 import { iconX } from './icons'
 import { querySelectorRequired } from './dom'
 
-function createOverlay(): HTMLDivElement {
-  const overlay = document.createElement('div')
-  overlay.className = 'modal-overlay'
-  return overlay
+export interface ModalOptions {
+  title: string
+  large?: boolean
+  cardClass?: string
+  ariaLabel?: string
+  onClose?: () => void
 }
 
-function createCard(title: string): {
+export interface ModalHandle {
+  overlay: HTMLDivElement
   card: HTMLDivElement
   body: HTMLDivElement
   footer: HTMLDivElement
-} {
+  close: () => void
+}
+
+export function createModal(opts: ModalOptions): ModalHandle {
+  const previousFocus = document.activeElement
+  const overlay = document.createElement('div')
+  overlay.className = 'modal-overlay'
+
   const card = document.createElement('div')
-  card.className = 'modal-card'
+  const classes = ['modal-card']
+  if (opts.large) classes.push('modal-card-lg')
+  if (opts.cardClass) classes.push(opts.cardClass)
+  card.className = classes.join(' ')
+  card.setAttribute('role', 'dialog')
+  card.setAttribute('aria-modal', 'true')
+  card.setAttribute('aria-label', opts.ariaLabel ?? opts.title)
 
-  card.innerHTML = `
-    <div class="modal-header">
-      <span class="modal-title">${title}</span>
-      <button class="modal-close btn-icon" aria-label="${t.modal.close}">${iconX}</button>
-    </div>
-    <div class="modal-body"></div>
-    <div class="modal-footer"></div>
-  `
+  const header = document.createElement('div')
+  header.className = 'modal-header'
+  const titleEl = document.createElement('span')
+  titleEl.className = 'modal-title'
+  titleEl.textContent = opts.title
+  const closeBtn = document.createElement('button')
+  closeBtn.type = 'button'
+  closeBtn.className = 'modal-close btn-icon'
+  closeBtn.setAttribute('aria-label', t.modal.close)
+  closeBtn.innerHTML = iconX
+  header.append(titleEl, closeBtn)
 
-  return {
-    card,
-    body: querySelectorRequired<HTMLDivElement>(card, '.modal-body'),
-    footer: querySelectorRequired<HTMLDivElement>(card, '.modal-footer'),
+  const body = document.createElement('div')
+  body.className = 'modal-body'
+
+  const footer = document.createElement('div')
+  footer.className = 'modal-footer'
+
+  card.append(header, body, footer)
+  overlay.append(card)
+  document.body.append(overlay)
+
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    document.removeEventListener('keydown', onKey)
+    overlay.remove()
+    if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+      previousFocus.focus()
+    }
+    opts.onClose?.()
   }
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') close()
+  }
+  document.addEventListener('keydown', onKey)
+  closeBtn.addEventListener('click', close)
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close()
+  })
+
+  return { overlay, card, body, footer, close }
 }
 
 export function showConfirm(message: string, title: string = t.modal.confirm): Promise<boolean> {
   return new Promise((resolve) => {
-    const overlay = createOverlay()
-    const { card, body, footer } = createCard(title)
-
-    body.textContent = message
-
-    const cancelBtn = document.createElement('button')
-    cancelBtn.className = 'btn btn-secondary'
-    cancelBtn.textContent = t.modal.cancel
-
-    const okBtn = document.createElement('button')
-    okBtn.className = 'btn btn-primary'
-    okBtn.textContent = t.modal.ok
-
-    footer.append(cancelBtn, okBtn)
-    overlay.append(card)
-    document.body.append(overlay)
-
-    const close = (result: boolean) => {
-      overlay.remove()
+    let settled = false
+    const finish = (result: boolean) => {
+      if (settled) return
+      settled = true
+      modal.close()
       resolve(result)
     }
 
-    cancelBtn.addEventListener('click', () => close(false))
-    okBtn.addEventListener('click', () => close(true))
-    querySelectorRequired<HTMLButtonElement>(card, '.modal-close').addEventListener('click', () =>
-      close(false),
-    )
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close(false)
-    })
+    const modal = createModal({ title, onClose: () => finish(false) })
+    modal.body.textContent = message
 
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey)
-        close(false)
-      }
-    }
-    document.addEventListener('keydown', onKey)
+    const cancelBtn = document.createElement('button')
+    cancelBtn.type = 'button'
+    cancelBtn.className = 'btn btn-secondary'
+    cancelBtn.textContent = t.modal.cancel
+    cancelBtn.addEventListener('click', () => finish(false))
 
+    const okBtn = document.createElement('button')
+    okBtn.type = 'button'
+    okBtn.className = 'btn btn-primary'
+    okBtn.textContent = t.modal.ok
+    okBtn.addEventListener('click', () => finish(true))
+
+    modal.footer.append(cancelBtn, okBtn)
     okBtn.focus()
   })
 }
@@ -83,8 +114,15 @@ export function showPrompt(
   title: string = t.modal.confirm,
 ): Promise<string | null> {
   return new Promise((resolve) => {
-    const overlay = createOverlay()
-    const { card, body, footer } = createCard(title)
+    let settled = false
+    const finish = (result: string | null) => {
+      if (settled) return
+      settled = true
+      modal.close()
+      resolve(result)
+    }
+
+    const modal = createModal({ title, onClose: () => finish(null) })
 
     const label = document.createElement('div')
     label.className = 'modal-message'
@@ -93,47 +131,25 @@ export function showPrompt(
     const input = document.createElement('input')
     input.className = 'modal-input'
     input.value = defaultValue
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) finish(input.value)
+    })
 
-    body.append(label, input)
+    modal.body.append(label, input)
 
     const cancelBtn = document.createElement('button')
+    cancelBtn.type = 'button'
     cancelBtn.className = 'btn btn-secondary'
     cancelBtn.textContent = t.modal.cancel
+    cancelBtn.addEventListener('click', () => finish(null))
 
     const okBtn = document.createElement('button')
+    okBtn.type = 'button'
     okBtn.className = 'btn btn-primary'
     okBtn.textContent = t.modal.ok
+    okBtn.addEventListener('click', () => finish(input.value))
 
-    footer.append(cancelBtn, okBtn)
-    overlay.append(card)
-    document.body.append(overlay)
-
-    const close = (result: string | null) => {
-      overlay.remove()
-      resolve(result)
-    }
-
-    cancelBtn.addEventListener('click', () => close(null))
-    okBtn.addEventListener('click', () => close(input.value))
-    querySelectorRequired<HTMLButtonElement>(card, '.modal-close').addEventListener('click', () =>
-      close(null),
-    )
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close(null)
-    })
-
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) close(input.value)
-    })
-
-    const onEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onEscape)
-        close(null)
-      }
-    }
-    document.addEventListener('keydown', onEscape)
-
+    modal.footer.append(cancelBtn, okBtn)
     input.focus()
     input.select()
   })
@@ -141,12 +157,18 @@ export function showPrompt(
 
 export function showSubscriptionDialog(): Promise<{ name: string; path: string } | null> {
   return new Promise((resolve) => {
-    const previousFocus = document.activeElement
-    const overlay = createOverlay()
-    const { card, body, footer } = createCard(t.subscriptions.add)
-    card.setAttribute('role', 'dialog')
-    card.setAttribute('aria-modal', 'true')
-    card.setAttribute('aria-label', t.subscriptions.add)
+    let settled = false
+    const finish = (result: { name: string; path: string } | null) => {
+      if (settled) return
+      settled = true
+      modal.close()
+      resolve(result)
+    }
+
+    const modal = createModal({
+      title: t.subscriptions.add,
+      onClose: () => finish(null),
+    })
 
     const form = document.createElement('form')
     form.id = 'subscription-create-form'
@@ -186,37 +208,21 @@ export function showSubscriptionDialog(): Promise<{ name: string; path: string }
     error.setAttribute('role', 'alert')
     error.className = 'subscription-form-error'
     form.append(nameLabel, name, pathLabel, path, hint, preview, error)
-    body.append(form)
+    modal.body.append(form)
 
     const cancel = document.createElement('button')
+    cancel.type = 'button'
     cancel.className = 'btn btn-secondary'
     cancel.textContent = t.modal.cancel
+    cancel.addEventListener('click', () => finish(null))
+
     const submit = document.createElement('button')
     submit.className = 'btn btn-primary'
     submit.textContent = t.subscriptions.add
     submit.type = 'submit'
     submit.setAttribute('form', form.id)
-    footer.append(cancel, submit)
-    overlay.append(card)
-    document.body.append(overlay)
+    modal.footer.append(cancel, submit)
 
-    const close = (result: { name: string; path: string } | null) => {
-      document.removeEventListener('keydown', onKey)
-      overlay.remove()
-      if (previousFocus instanceof HTMLElement) previousFocus.focus()
-      resolve(result)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close(null)
-    }
-    document.addEventListener('keydown', onKey)
-    cancel.addEventListener('click', () => close(null))
-    querySelectorRequired<HTMLButtonElement>(card, '.modal-close').addEventListener('click', () =>
-      close(null),
-    )
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay) close(null)
-    })
     form.addEventListener('submit', (event) => {
       event.preventDefault()
       const nextName = name.value.trim()
@@ -231,204 +237,78 @@ export function showSubscriptionDialog(): Promise<{ name: string; path: string }
         path.focus()
         return
       }
-      close({ name: nextName, path: nextPath })
+      finish({ name: nextName, path: nextPath })
     })
     name.focus()
   })
 }
 
-export type VersionPreviewAction = 'rollback' | 'close'
+export type VersionPreviewAction = 'rollback' | 'diff' | 'close'
 
 export interface VersionPreviewOptions {
   title: string
   originalContent: string
-  diffPatch: string
   isCurrent: boolean
   identicalToCurrent: boolean
   rollbackLabel: string
+  diffLabel: string
   closeLabel: string
-  contentTabLabel: string
-  diffTabLabel: string
   identicalNotice: string
   isCurrentNotice: string
 }
 
 export function showVersionPreview(opts: VersionPreviewOptions): Promise<VersionPreviewAction> {
   return new Promise((resolve) => {
-    const overlay = createOverlay()
-    const card = document.createElement('div')
-    card.className = 'modal-card modal-card-lg'
+    let settled = false
+    const finish = (result: VersionPreviewAction) => {
+      if (settled) return
+      settled = true
+      modal.close()
+      resolve(result)
+    }
 
-    card.innerHTML = `
-      <div class="modal-header">
-        <span class="modal-title"></span>
-        <button class="modal-close btn-icon" aria-label="${t.modal.close}">${iconX}</button>
-      </div>
-      <div class="modal-tabs" role="tablist">
-        <button class="modal-tab is-active" role="tab" data-tab="content"></button>
-        <button class="modal-tab" role="tab" data-tab="diff"></button>
-      </div>
-      <div class="modal-body modal-body-pane">
-        <pre class="preview-pane preview-pane-content"></pre>
-        <div class="preview-pane preview-pane-diff" hidden></div>
-      </div>
-      <div class="modal-footer"></div>
-    `
+    const modal = createModal({
+      title: opts.title,
+      large: true,
+      onClose: () => finish('close'),
+    })
+    modal.body.classList.add('modal-body-pane')
 
-    querySelectorRequired<HTMLSpanElement>(card, '.modal-title').textContent = opts.title
-    const contentTab = querySelectorRequired<HTMLButtonElement>(card, '[data-tab="content"]')
-    const diffTab = querySelectorRequired<HTMLButtonElement>(card, '[data-tab="diff"]')
-    contentTab.textContent = opts.contentTabLabel
-    diffTab.textContent = opts.diffTabLabel
-
-    const contentPane = querySelectorRequired<HTMLPreElement>(card, '.preview-pane-content')
-    contentPane.textContent = opts.originalContent
-
-    const diffPane = querySelectorRequired<HTMLDivElement>(card, '.preview-pane-diff')
     if (opts.isCurrent || opts.identicalToCurrent) {
       const notice = document.createElement('div')
       notice.className = 'preview-notice'
       notice.textContent = opts.isCurrent ? opts.isCurrentNotice : opts.identicalNotice
-      diffPane.appendChild(notice)
-    } else {
-      const lines = opts.diffPatch.split('\n')
-      for (const line of lines) {
-        const span = document.createElement('span')
-        span.textContent = line + '\n'
-        if (line.startsWith('+') && !line.startsWith('+++')) span.className = 'diff-addition'
-        else if (line.startsWith('-') && !line.startsWith('---')) span.className = 'diff-deletion'
-        diffPane.appendChild(span)
-      }
+      modal.body.appendChild(notice)
     }
 
-    const switchTab = (tab: 'content' | 'diff') => {
-      contentTab.classList.toggle('is-active', tab === 'content')
-      diffTab.classList.toggle('is-active', tab === 'diff')
-      contentPane.hidden = tab !== 'content'
-      diffPane.hidden = tab !== 'diff'
-    }
+    const contentPane = document.createElement('pre')
+    contentPane.className = 'preview-pane preview-pane-content'
+    contentPane.textContent = opts.originalContent
+    modal.body.appendChild(contentPane)
 
-    contentTab.addEventListener('click', () => switchTab('content'))
-    diffTab.addEventListener('click', () => switchTab('diff'))
-
-    const footer = querySelectorRequired<HTMLDivElement>(card, '.modal-footer')
+    const diffBtn = document.createElement('button')
+    diffBtn.type = 'button'
+    diffBtn.className = 'btn btn-secondary'
+    diffBtn.textContent = opts.diffLabel
+    diffBtn.disabled = opts.isCurrent || opts.identicalToCurrent
+    diffBtn.addEventListener('click', () => finish('diff'))
 
     const closeBtn = document.createElement('button')
+    closeBtn.type = 'button'
     closeBtn.className = 'btn btn-secondary'
     closeBtn.textContent = opts.closeLabel
+    closeBtn.addEventListener('click', () => finish('close'))
 
     const rollbackBtn = document.createElement('button')
+    rollbackBtn.type = 'button'
     rollbackBtn.className = 'btn btn-primary'
     rollbackBtn.textContent = opts.rollbackLabel
     rollbackBtn.disabled = opts.isCurrent
+    rollbackBtn.addEventListener('click', () => finish('rollback'))
 
-    footer.append(closeBtn, rollbackBtn)
-    overlay.append(card)
-    document.body.append(overlay)
-
-    const close = (result: VersionPreviewAction) => {
-      document.removeEventListener('keydown', onKey)
-      overlay.remove()
-      resolve(result)
-    }
-
-    closeBtn.addEventListener('click', () => close('close'))
-    rollbackBtn.addEventListener('click', () => close('rollback'))
-    querySelectorRequired<HTMLButtonElement>(card, '.modal-close').addEventListener('click', () =>
-      close('close'),
-    )
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close('close')
-    })
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close('close')
-    }
-    document.addEventListener('keydown', onKey)
-
+    modal.footer.append(diffBtn, closeBtn, rollbackBtn)
     closeBtn.focus()
   })
 }
 
-export interface SaveDialogOptions {
-  title: string
-  invalidWarning?: string
-  messageLabel: string
-  messagePlaceholder: string
-  defaultMessage?: string
-  confirmLabel: string
-  cancelLabel: string
-}
-
-export interface SaveDialogResult {
-  message: string
-}
-
-export function showSaveDialog(opts: SaveDialogOptions): Promise<SaveDialogResult | null> {
-  return new Promise((resolve) => {
-    const overlay = createOverlay()
-    const { card, body, footer } = createCard(opts.title)
-
-    if (opts.invalidWarning) {
-      const warn = document.createElement('div')
-      warn.className = 'save-dialog-warning'
-      warn.textContent = opts.invalidWarning
-      body.appendChild(warn)
-    }
-
-    const label = document.createElement('label')
-    label.className = 'form-label save-dialog-label'
-    label.textContent = opts.messageLabel
-    label.htmlFor = 'save-dialog-message'
-
-    const input = document.createElement('input')
-    input.id = 'save-dialog-message'
-    input.className = 'modal-input'
-    input.placeholder = opts.messagePlaceholder
-    input.value = opts.defaultMessage ?? ''
-
-    body.append(label, input)
-
-    const cancelBtn = document.createElement('button')
-    cancelBtn.className = 'btn btn-secondary'
-    cancelBtn.textContent = opts.cancelLabel
-
-    const okBtn = document.createElement('button')
-    okBtn.className = 'btn btn-primary'
-    okBtn.textContent = opts.confirmLabel
-
-    footer.append(cancelBtn, okBtn)
-    overlay.append(card)
-    document.body.append(overlay)
-
-    const close = (result: SaveDialogResult | null) => {
-      document.removeEventListener('keydown', onKey)
-      overlay.remove()
-      resolve(result)
-    }
-
-    cancelBtn.addEventListener('click', () => close(null))
-    okBtn.addEventListener('click', () => close({ message: input.value.trim() }))
-    querySelectorRequired<HTMLButtonElement>(card, '.modal-close').addEventListener('click', () =>
-      close(null),
-    )
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close(null)
-    })
-
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) {
-        e.preventDefault()
-        close({ message: input.value.trim() })
-      }
-    })
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close(null)
-    }
-    document.addEventListener('keydown', onKey)
-
-    input.focus()
-    input.select()
-  })
-}
+export { querySelectorRequired }

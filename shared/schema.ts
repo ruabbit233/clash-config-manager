@@ -1,3 +1,14 @@
+import {
+  DEFAULT_RULESET_MIRROR,
+  DEFAULT_SINGBOX_MIRROR,
+  IP_RULE_TYPES,
+  VALID_NETWORKS,
+  VALID_PROTOCOLS,
+  VALID_RULE_ACTIONS,
+  VALID_RULE_MODES,
+  VALID_RULE_SCOPES,
+  VALID_RULE_TYPES,
+} from './constants'
 import type {
   BasicProxySettings,
   CustomRule,
@@ -23,216 +34,8 @@ import type {
   VmessNode,
 } from './types'
 
-export const BUILTIN_FAKE_IP_FILTER: readonly string[] = [
-  '*.lan',
-  '*.local',
-  'localhost',
-  'localhost.ptlogin2.qq.com',
-  '+.srv.nintendo.net',
-  '+.stun.playstation.net',
-  'xbox.*.microsoft.com',
-  '+.xboxlive.com',
-  '+.msftconnecttest.com',
-  '+.msftncsi.com',
-  'time.*.com',
-  'time.*.gov',
-  'time.*.apple.com',
-  'ntp.*.com',
-  '+.stun.*.*',
-  '+.stun.*.*.*',
-  '+.stun.*.*.*.*',
-]
-
-export const DEFAULT_RULESET_MIRROR = 'https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release'
-
-export const DEFAULT_SINGBOX_MIRROR = 'https://cdn.jsdelivr.net/gh'
-
-export const SINGBOX_MIRROR_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
-  { label: 'jsDelivr CDN（默认）', value: DEFAULT_SINGBOX_MIRROR },
-  { label: 'jsDelivr Fastly', value: 'https://fastly.jsdelivr.net/gh' },
-  { label: 'jsDelivr TestingCF', value: 'https://testingcf.jsdelivr.net/gh' },
-  { label: 'GitHub Raw', value: 'https://raw.githubusercontent.com' },
-]
-
-export const RULESET_MIRROR_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
-  { label: 'jsDelivr CDN（默认）', value: DEFAULT_RULESET_MIRROR },
-  {
-    label: 'jsDelivr Fastly',
-    value: 'https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release',
-  },
-  {
-    label: 'jsDelivr TestingCF',
-    value: 'https://testingcf.jsdelivr.net/gh/Loyalsoldier/clash-rules@release',
-  },
-  {
-    label: 'GitHub Raw',
-    value: 'https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release',
-  },
-]
-
-export const AI_PROXY_DOMAINS: readonly string[] = [
-  'openai.com',
-  'chatgpt.com',
-  'oaistatic.com',
-  'oaiusercontent.com',
-  'anthropic.com',
-  'claude.ai',
-  'claude.com',
-  'gemini.google.com',
-  'aistudio.google.com',
-  'generativelanguage.googleapis.com',
-  'deepmind.com',
-  'deepmind.google',
-  'copilot.microsoft.com',
-  'perplexity.ai',
-  'groq.com',
-  'x.ai',
-  'grok.com',
-  'cursor.sh',
-  'cursor.com',
-  'poe.com',
-]
-
-export const cleanCustomRuleValue = (type: CustomRuleType, raw: string): string => {
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
-
-  if (type === 'DOMAIN' || type === 'DOMAIN-SUFFIX') {
-    let value = trimmed.replace(/^https?:\/\//i, '')
-    value = value.split(/[/?#]/, 1)[0]
-    value = value.replace(/:\d+$/, '')
-    value = value.replace(/^(\*\.|\+\.|\.)+/, '')
-    return value.toLowerCase()
-  }
-
-  if (type === 'DOMAIN-KEYWORD') {
-    return trimmed.replace(/\s+/g, '')
-  }
-
-  if (type === 'IP-CIDR') {
-    const clean = trimmed.replace(/\s+/g, '')
-    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)) {
-      return `${clean}/32`
-    }
-    return clean
-  }
-
-  if (type === 'IP-CIDR6') {
-    const clean = trimmed.replace(/\s+/g, '').replace(/^\[|\]$/g, '')
-    if (clean.includes(':') && !clean.includes('/')) {
-      return `${clean}/128`
-    }
-    return clean
-  }
-
-  if (type === 'GEOIP') {
-    return trimmed.toUpperCase()
-  }
-
-  if (type === 'PROTOCOL') {
-    return trimmed.toLowerCase()
-  }
-
-  if (type === 'DST-PORT') {
-    return trimmed.replace(/\s+/g, '')
-  }
-
-  // PROCESS-NAME, RULE-SET
-  return trimmed
-}
-
-export const validateCustomRuleValue = (type: CustomRuleType, value: string): string | null => {
-  if (!value) return '规则值不能为空'
-  if (value.includes(',')) return '不能包含逗号'
-  if (type !== 'PROCESS-NAME' && /\s/.test(value)) return '不能包含空格'
-
-  if (type === 'DOMAIN' || type === 'DOMAIN-SUFFIX') {
-    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i.test(value)) {
-      return '请输入有效的域名（如 edu.cn）'
-    }
-    return null
-  }
-
-  if (type === 'DOMAIN-KEYWORD' || type === 'PROCESS-NAME' || type === 'RULE-SET') {
-    return null
-  }
-
-  if (type === 'DST-PORT') {
-    if (!/^\d+$/.test(value)) return '请输入 1–65535 之间的端口整数'
-    const port = Number.parseInt(value, 10)
-    if (port < 1 || port > 65535) return '端口应在 1–65535 之间'
-    return null
-  }
-
-  if (type === 'PROTOCOL') {
-    if (!/^[a-z0-9_-]+$/i.test(value)) return '请输入有效协议名（如 quic、bittorrent、tls）'
-    return null
-  }
-
-  if (type === 'IP-CIDR') {
-    const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value)
-    if (!match) return '格式应为 IPv4/CIDR（如 192.168.1.0/24）'
-    const octets = match.slice(1, 5).map((n) => Number.parseInt(n, 10))
-    const prefix = Number.parseInt(match[5], 10)
-    if (octets.some((n) => n < 0 || n > 255) || prefix < 0 || prefix > 32) {
-      return 'IPv4 地址或掩码超出范围'
-    }
-    return null
-  }
-
-  if (type === 'IP-CIDR6') {
-    const slashIdx = value.indexOf('/')
-    if (slashIdx <= 0) return '格式应为 IPv6/CIDR（如 fe80::/10）'
-    const addr = value.slice(0, slashIdx)
-    const prefixRaw = value.slice(slashIdx + 1)
-    if (!addr.includes(':') || !/^\d{1,3}$/.test(prefixRaw)) {
-      return '格式应为 IPv6/CIDR（如 fe80::/10）'
-    }
-    const prefix = Number.parseInt(prefixRaw, 10)
-    if (prefix < 0 || prefix > 128) return 'IPv6 掩码应在 0–128 之间'
-    return null
-  }
-
-  // GEOIP
-  if (!/^[A-Z]{2}$/.test(value) && value !== 'PRIVATE') {
-    return '应为两位国家/地区代码（如 CN、US）或 PRIVATE'
-  }
-  return null
-}
-
-export const VALID_PROTOCOLS: readonly ProxyProtocol[] = [
-  'vless',
-  'ss',
-  'trojan',
-  'vmess',
-  'hysteria2',
-  'tuic',
-]
-
-export const VALID_NETWORKS: readonly TransportNetwork[] = ['tcp', 'ws', 'grpc', 'httpupgrade']
-
-export const VALID_RULE_SCOPES: readonly RuleScope[] = ['all', 'clash', 'singbox']
-
-export const VALID_RULE_TYPES: readonly CustomRuleType[] = [
-  'DOMAIN',
-  'DOMAIN-SUFFIX',
-  'DOMAIN-KEYWORD',
-  'IP-CIDR',
-  'IP-CIDR6',
-  'GEOIP',
-  'PROCESS-NAME',
-  'DST-PORT',
-  'PROTOCOL',
-  'RULE-SET',
-]
-
-export const SINGBOX_ONLY_RULE_TYPES: readonly CustomRuleType[] = ['PROTOCOL']
-
-export const VALID_RULE_ACTIONS: readonly RuleAction[] = ['DIRECT', 'PROXY', 'REJECT']
-
-export const VALID_RULE_MODES: readonly RuleSetMode[] = ['remote-yaml', 'inline-offline']
-
-export const IP_RULE_TYPES: readonly CustomRuleType[] = ['IP-CIDR', 'IP-CIDR6', 'GEOIP']
+export * from './constants'
+export * from './ruleValidation'
 
 export const generateId = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -342,13 +145,11 @@ const validateSettings = (raw: unknown, errors: string[]): BasicProxySettings =>
     }
   }
 
-  const proxyGroupName = asOptionalString(raw.proxyGroupName) ?? defaults.proxyGroupName
-
   return {
     mixedPort,
     allowLan: asBoolean(raw.allowLan, defaults.allowLan),
     mode,
-    proxyGroupName,
+    proxyGroupName: asOptionalString(raw.proxyGroupName) ?? defaults.proxyGroupName,
     enableAutoSelect: asBoolean(raw.enableAutoSelect, defaults.enableAutoSelect),
     enableFallback: asBoolean(raw.enableFallback, defaults.enableFallback),
   }
@@ -388,28 +189,22 @@ const validateDns = (raw: unknown, errors: string[]): DnsSettings => {
     }
   }
 
-  const defaultNameserver =
-    raw.defaultNameserver !== undefined
-      ? asStringArray(raw.defaultNameserver, defaults.defaultNameserver)
-      : [...defaults.defaultNameserver]
-
-  const nameserver =
-    raw.nameserver !== undefined
-      ? asStringArray(raw.nameserver, defaults.nameserver)
-      : [...defaults.nameserver]
-
-  const extraFakeIpFilter =
-    raw.extraFakeIpFilter !== undefined
-      ? asStringArray(raw.extraFakeIpFilter, [])
-      : [...defaults.extraFakeIpFilter]
-
   return {
     enable: asBoolean(raw.enable, defaults.enable),
     ipv6: asBoolean(raw.ipv6, defaults.ipv6),
     enhancedMode,
-    defaultNameserver,
-    nameserver,
-    extraFakeIpFilter,
+    defaultNameserver:
+      raw.defaultNameserver !== undefined
+        ? asStringArray(raw.defaultNameserver, defaults.defaultNameserver)
+        : [...defaults.defaultNameserver],
+    nameserver:
+      raw.nameserver !== undefined
+        ? asStringArray(raw.nameserver, defaults.nameserver)
+        : [...defaults.nameserver],
+    extraFakeIpFilter:
+      raw.extraFakeIpFilter !== undefined
+        ? asStringArray(raw.extraFakeIpFilter, [])
+        : [...defaults.extraFakeIpFilter],
     nameserverPolicy,
   }
 }
@@ -550,7 +345,6 @@ const validateCustomRules = (raw: unknown, errors: string[]): CustomRule[] => {
       errors.push(`${prefix}.action is invalid`)
       return
     }
-    const action = item.action as RuleAction
     const rawScope = item.scope
     const scope: RuleScope =
       typeof rawScope === 'string' && (VALID_RULE_SCOPES as readonly string[]).includes(rawScope)
@@ -562,7 +356,7 @@ const validateCustomRules = (raw: unknown, errors: string[]): CustomRule[] => {
       scope,
       type,
       value,
-      action,
+      action: item.action as RuleAction,
     }
     if (IP_RULE_TYPES.includes(type) && item.noResolve === true) {
       rule.noResolve = true
@@ -575,11 +369,34 @@ const validateCustomRules = (raw: unknown, errors: string[]): CustomRule[] => {
   return rules
 }
 
-const normalizeNetwork = (value: unknown): TransportNetwork => {
-  if (typeof value === 'string' && (VALID_NETWORKS as readonly string[]).includes(value)) {
-    return value as TransportNetwork
+const normalizeNetwork = (value: unknown): TransportNetwork =>
+  typeof value === 'string' && (VALID_NETWORKS as readonly string[]).includes(value)
+    ? (value as TransportNetwork)
+    : 'tcp'
+
+const copyOptionalTransport = (
+  target: {
+    wsPath?: string
+    wsHost?: string
+    grpcServiceName?: string
+    httpUpgradePath?: string
+    httpUpgradeHost?: string
+  },
+  raw: Record<string, unknown>,
+  includeHttpUpgrade: boolean,
+) => {
+  const wsPath = asOptionalString(raw.wsPath)
+  if (wsPath) target.wsPath = wsPath
+  const wsHost = asOptionalString(raw.wsHost)
+  if (wsHost) target.wsHost = wsHost
+  const grpcServiceName = asOptionalString(raw.grpcServiceName)
+  if (grpcServiceName) target.grpcServiceName = grpcServiceName
+  if (includeHttpUpgrade) {
+    const huPath = asOptionalString(raw.httpUpgradePath)
+    if (huPath) target.httpUpgradePath = huPath
+    const huHost = asOptionalString(raw.httpUpgradeHost)
+    if (huHost) target.httpUpgradeHost = huHost
   }
-  return 'tcp'
 }
 
 const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode | null => {
@@ -646,16 +463,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (pk) node.realityPublicKey = pk
       const sid = asOptionalString(item.realityShortId)
       if (sid) node.realityShortId = sid
-      const wsPath = asOptionalString(item.wsPath)
-      if (wsPath) node.wsPath = wsPath
-      const wsHost = asOptionalString(item.wsHost)
-      if (wsHost) node.wsHost = wsHost
-      const grpcServiceName = asOptionalString(item.grpcServiceName)
-      if (grpcServiceName) node.grpcServiceName = grpcServiceName
-      const huPath = asOptionalString(item.httpUpgradePath)
-      if (huPath) node.httpUpgradePath = huPath
-      const huHost = asOptionalString(item.httpUpgradeHost)
-      if (huHost) node.httpUpgradeHost = huHost
+      copyOptionalTransport(node, item, true)
       const pe = asOptionalString(item.packetEncoding)
       if (pe) node.packetEncoding = pe
       return node
@@ -699,7 +507,6 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         return null
       }
       const rawNet = normalizeNetwork(item.network)
-      const network: TrojanNode['network'] = rawNet === 'httpupgrade' ? 'tcp' : rawNet
       const node: TrojanNode = {
         id,
         name,
@@ -708,7 +515,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         port: item.port,
         enabled,
         password,
-        network,
+        network: rawNet === 'httpupgrade' ? 'tcp' : rawNet,
       }
       if (udp !== undefined) node.udp = udp
       const sni = asOptionalString(item.sni)
@@ -718,12 +525,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
       if (alpn) node.alpn = alpn
-      const wsPath = asOptionalString(item.wsPath)
-      if (wsPath) node.wsPath = wsPath
-      const wsHost = asOptionalString(item.wsHost)
-      if (wsHost) node.wsHost = wsHost
-      const grpcServiceName = asOptionalString(item.grpcServiceName)
-      if (grpcServiceName) node.grpcServiceName = grpcServiceName
+      copyOptionalTransport(node, item, false)
       return node
     }
 
@@ -737,7 +539,6 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         typeof item.alterId === 'number' && Number.isInteger(item.alterId) && item.alterId >= 0
           ? item.alterId
           : 0
-      const cipher = asOptionalString(item.cipher) ?? 'auto'
       const node: VmessNode = {
         id,
         name,
@@ -747,7 +548,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         enabled,
         uuid,
         alterId,
-        cipher,
+        cipher: asOptionalString(item.cipher) ?? 'auto',
         network: normalizeNetwork(item.network),
         tls: asBoolean(item.tls, false),
       }
@@ -759,16 +560,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
       if (alpn) node.alpn = alpn
-      const wsPath = asOptionalString(item.wsPath)
-      if (wsPath) node.wsPath = wsPath
-      const wsHost = asOptionalString(item.wsHost)
-      if (wsHost) node.wsHost = wsHost
-      const grpcServiceName = asOptionalString(item.grpcServiceName)
-      if (grpcServiceName) node.grpcServiceName = grpcServiceName
-      const huPath = asOptionalString(item.httpUpgradePath)
-      if (huPath) node.httpUpgradePath = huPath
-      const huHost = asOptionalString(item.httpUpgradeHost)
-      if (huHost) node.httpUpgradeHost = huHost
+      copyOptionalTransport(node, item, true)
       return node
     }
 
@@ -809,7 +601,6 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
 
     case 'tuic': {
       const uuid = asOptionalString(item.uuid)
-      const password = typeof item.password === 'string' ? item.password : ''
       if (!uuid) {
         errors.push(`${prefix}.uuid is required for tuic`)
         return null
@@ -822,7 +613,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         port: item.port,
         enabled,
         uuid,
-        password,
+        password: typeof item.password === 'string' ? item.password : '',
       }
       if (udp !== undefined) node.udp = udp
       const sni = asOptionalString(item.sni)
@@ -882,4 +673,17 @@ export const validateSubscriptionConfig = (
       nodes,
     },
   }
+}
+
+export const parseStoredConfig = (raw: string): SubscriptionConfig => {
+  const trimmed = raw.trim()
+  if (!trimmed) return createDefaultSubscriptionConfig()
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    const validated = validateSubscriptionConfig(parsed)
+    if (validated.ok) return validated.data
+  } catch {
+    // Fall back to default structured config when stored bytes are not valid JSON.
+  }
+  return createDefaultSubscriptionConfig()
 }

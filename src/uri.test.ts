@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   encodeBase64Utf8,
   importNodesFromText,
-  parseClashProxyObject,
   parseProxyUri,
   serializeNodesToBase64,
   serializeProxyUri,
@@ -222,44 +221,9 @@ describe('proxy URI codec', () => {
     expect(imported.nodes[0].name).toBe('NodeA')
   })
 
-  it('imports Clash YAML proxies and strips _spider-x', () => {
-    const yaml = `
-proxies:
-  - type: "vless"
-    name: "焘哥旋风的日本船票"
-    server: "130.33.89.84"
-    port: 443
-    uuid: "287a2e52-0200-4e1a-be02-8da4a2515329"
-    tls: true
-    udp: true
-    servername: "tesla.com"
-    flow: "xtls-rprx-vision"
-    client-fingerprint: "edge"
-    reality-opts:
-      public-key: "4w9cKogjfpWys1TraV5Fzwwo7yXmuVGTMS8YvzWcZh4"
-      short-id: "5ee33b1d"
-      _spider-x: "/aertgdfgdxffyhesr"
-    network: "tcp"
-    packet-encoding: xudp
-`
-    const result = importNodesFromText(yaml)
-    expect(result.errors).toEqual([])
-    expect(result.nodes).toHaveLength(1)
-    expect(result.nodes[0]).toMatchObject({
-      type: 'vless',
-      name: '焘哥旋风的日本船票',
-      realityShortId: '5ee33b1d',
-    })
-    expect('_spider-x' in result.nodes[0]).toBe(false)
-
-    const direct = parseClashProxyObject({
-      name: 'NumericShortId',
-      type: 'vless',
-      server: '1.1.1.1',
-      port: 443,
-      uuid: 'abc',
-      'reality-opts': { 'public-key': 'pk', 'short-id': 76 },
-    })
-    expect(direct && direct.type === 'vless' ? direct.realityShortId : undefined).toBe('76')
+  it('rejects non-URI input cleanly', () => {
+    const result = importNodesFromText('proxies:\n  - name: NotSupported\n    type: vless\n')
+    expect(result.nodes).toEqual([])
+    expect(result.errors.length).toBeGreaterThan(0)
   })
 })

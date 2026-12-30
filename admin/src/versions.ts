@@ -225,26 +225,32 @@ export function createVersionsPage(): Page {
           previewBtn.disabled = true
           try {
             const [snapshot, current] = await Promise.all([api.getVersion(v.id), api.getConfig()])
+            const currentJson = JSON.stringify(current.config, null, 2)
             const isCurrent = current.versionId === v.id
-            const identicalToCurrent =
-              !isCurrent && JSON.stringify(current.config, null, 2) === snapshot.content
-            const diffPatch = ''
+            const identicalToCurrent = !isCurrent && currentJson === snapshot.content
 
             const action = await showVersionPreview({
               title: t.versions.previewTitle({ id: v.id.substring(0, 8) }),
               originalContent: snapshot.content,
-              diffPatch,
               isCurrent,
               identicalToCurrent,
               rollbackLabel: t.versions.rollback,
+              diffLabel: t.versions.previewDiffBtn,
               closeLabel: t.versions.previewClose,
-              contentTabLabel: t.versions.previewTabContent,
-              diffTabLabel: t.versions.previewTabDiff,
               identicalNotice: t.versions.previewIdenticalToCurrent,
               isCurrentNotice: t.versions.previewIsCurrent,
             })
 
-            if (action === 'rollback') {
+            if (action === 'diff') {
+              const { renderMergeView } = await import('./mergeView')
+              renderMergeView({
+                title: t.versions.compare,
+                leftLabel: `${formatAbsoluteTime(new Date(snapshot.createdAt))} - ${snapshot.contentHash.substring(0, 8)}`,
+                rightLabel: `${formatAbsoluteTime(new Date(current.updatedAt))} - ${t.versions.previewLabelCurrent}`,
+                leftContent: snapshot.content,
+                rightContent: currentJson,
+              })
+            } else if (action === 'rollback') {
               if (await confirmRollback(v.id)) {
                 try {
                   await api.rollbackVersion(v.id)

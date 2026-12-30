@@ -1,6 +1,7 @@
 import { renderSVG } from 'uqr'
 import { t } from './i18n'
-import { iconCopy, iconX } from './icons'
+import { iconCopy } from './icons'
+import { createModal } from './modal'
 import { showToast } from './toast'
 
 export interface QrTab {
@@ -16,28 +17,8 @@ export interface QrModalOptions {
 }
 
 export const showQrModal = (options: QrModalOptions): void => {
-  const overlay = document.createElement('div')
-  overlay.className = 'modal-overlay'
-
-  const card = document.createElement('div')
-  card.className = 'modal-card qr-modal-card'
-  card.setAttribute('role', 'dialog')
-  card.setAttribute('aria-modal', 'true')
-
-  const header = document.createElement('div')
-  header.className = 'modal-header'
-  const titleEl = document.createElement('span')
-  titleEl.className = 'modal-title'
-  titleEl.textContent = options.title
-  const closeBtn = document.createElement('button')
-  closeBtn.type = 'button'
-  closeBtn.className = 'modal-close btn-icon'
-  closeBtn.setAttribute('aria-label', t.modal.close)
-  closeBtn.innerHTML = iconX
-  header.append(titleEl, closeBtn)
-
-  const body = document.createElement('div')
-  body.className = 'modal-body qr-modal-box'
+  const modal = createModal({ title: options.title, cardClass: 'qr-modal-card' })
+  modal.body.classList.add('qr-modal-box')
 
   let currentValue = options.value
 
@@ -88,44 +69,16 @@ export const showQrModal = (options: QrModalOptions): void => {
       tabBar.append(btn)
     })
 
-    body.append(tabBar)
+    modal.body.append(tabBar)
     currentValue = options.tabs[0].value
   }
 
-  body.append(subtitleEl, qrWrap, hintEl, codeBox)
-
-  const footer = document.createElement('div')
-  footer.className = 'modal-footer'
+  modal.body.append(subtitleEl, qrWrap, hintEl, codeBox)
 
   const copyBtn = document.createElement('button')
   copyBtn.type = 'button'
   copyBtn.className = 'btn btn-secondary'
   copyBtn.innerHTML = `${iconCopy} ${t.qr.copy}`
-
-  const okBtn = document.createElement('button')
-  okBtn.type = 'button'
-  okBtn.className = 'btn btn-primary'
-  okBtn.textContent = t.modal.ok
-
-  footer.append(copyBtn, okBtn)
-  card.append(header, body, footer)
-  overlay.append(card)
-  document.body.append(overlay)
-
-  const destroy = () => {
-    document.removeEventListener('keydown', onKey)
-    overlay.remove()
-  }
-
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') destroy()
-  }
-  document.addEventListener('keydown', onKey)
-  closeBtn.addEventListener('click', destroy)
-  okBtn.addEventListener('click', destroy)
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) destroy()
-  })
   copyBtn.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(currentValue)
@@ -135,5 +88,12 @@ export const showQrModal = (options: QrModalOptions): void => {
     }
   })
 
+  const okBtn = document.createElement('button')
+  okBtn.type = 'button'
+  okBtn.className = 'btn btn-primary'
+  okBtn.textContent = t.modal.ok
+  okBtn.addEventListener('click', modal.close)
+
+  modal.footer.append(copyBtn, okBtn)
   renderValue(currentValue)
 }

@@ -1,21 +1,13 @@
 import {
   DEFAULT_RULESET_MIRROR,
   DEFAULT_SINGBOX_MIRROR,
-  IP_RULE_TYPES,
   RULESET_MIRROR_PRESETS,
   SINGBOX_MIRROR_PRESETS,
-  SINGBOX_ONLY_RULE_TYPES,
-  VALID_RULE_ACTIONS,
-  VALID_RULE_SCOPES,
-  VALID_RULE_TYPES,
   cleanCustomRuleValue,
-  generateId,
   validateCustomRuleValue,
 } from '@shared/schema'
 import type {
   CustomRule,
-  CustomRuleType,
-  RuleAction,
   RuleScope,
   RuleSetMode,
   SingboxDnsStrategy,
@@ -23,22 +15,13 @@ import type {
   SubscriptionConfig,
 } from '@shared/types'
 import { ApiClient } from './api'
+import { createCustomRulesEditor, showBulkRuleModal } from './customRulesEditor'
 import { getElementById } from './dom'
 import { t } from './i18n'
-import {
-  iconArrowDown,
-  iconArrowUp,
-  iconEye,
-  iconPlus,
-  iconRefresh,
-  iconSave,
-  iconTrash,
-  iconUpload,
-  iconX,
-} from './icons'
+import { iconEye, iconPlus, iconRefresh, iconSave, iconTrash, iconUpload } from './icons'
 import { showConfirm, showPrompt } from './modal'
-import { showPreviewModal } from './nodes'
 import type { Page } from './page'
+import { showPreviewModal } from './previewModal'
 import { showToast } from './toast'
 
 const CUSTOM_MIRROR_VALUE = '__custom__'
@@ -52,121 +35,6 @@ const linesToArray = (text: string): string[] =>
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 
-const SCOPE_LABELS: Record<RuleScope, string> = {
-  all: t.rules.scopeShortAll,
-  clash: t.rules.scopeShortClash,
-  singbox: t.rules.scopeShortSingbox,
-}
-
-const parseBulkRules = (text: string): CustomRule[] => {
-  const result: CustomRule[] = []
-  for (const rawLine of text.split(/\r?\n/)) {
-    let line = rawLine.trim().replace(/^-\s*/, '')
-    if (!line || line.startsWith('#')) continue
-
-    let scope: RuleScope = 'all'
-    const tagMatch = /\s+#(clash|singbox|all)\s*$/i.exec(line)
-    if (tagMatch) {
-      scope = tagMatch[1].toLowerCase() as RuleScope
-      line = line.slice(0, tagMatch.index).trim()
-    }
-
-    const parts = line.split(',').map((part) => part.trim())
-    if (parts.length < 3) continue
-    const typeUpper = parts[0].toUpperCase()
-    if (!(VALID_RULE_TYPES as readonly string[]).includes(typeUpper)) continue
-    const type = typeUpper as CustomRuleType
-    const value = cleanCustomRuleValue(type, parts[1])
-    const actionUpper = parts[2].toUpperCase()
-    const action: RuleAction = (VALID_RULE_ACTIONS as readonly string[]).includes(actionUpper)
-      ? (actionUpper as RuleAction)
-      : 'PROXY'
-    if (!value) continue
-
-    if (SINGBOX_ONLY_RULE_TYPES.includes(type) && scope === 'all') {
-      scope = 'singbox'
-    }
-
-    const rule: CustomRule = {
-      id: generateId(),
-      enabled: true,
-      scope,
-      type,
-      value,
-      action,
-    }
-    if (
-      IP_RULE_TYPES.includes(type) &&
-      parts.slice(3).some((p) => p.toLowerCase() === 'no-resolve')
-    ) {
-      rule.noResolve = true
-    }
-    result.push(rule)
-  }
-  return result
-}
-
-const showBulkRuleModal = (): Promise<CustomRule[] | null> =>
-  new Promise((resolve) => {
-    let settled = false
-    const finish = (rules: CustomRule[] | null) => {
-      if (settled) return
-      settled = true
-      document.removeEventListener('keydown', onKey)
-      overlay.remove()
-      resolve(rules)
-    }
-
-    const overlay = document.createElement('div')
-    overlay.className = 'modal-overlay'
-    const card = document.createElement('div')
-    card.className = 'modal-card'
-    card.innerHTML = `
-      <div class="modal-header">
-        <span class="modal-title">${t.rules.bulkImportTitle}</span>
-        <button type="button" class="modal-close btn-icon" aria-label="${t.modal.close}">${iconX}</button>
-      </div>
-      <div class="modal-body"></div>
-      <div class="modal-footer"></div>
-    `
-    const body = card.querySelector<HTMLDivElement>('.modal-body')!
-    const footer = card.querySelector<HTMLDivElement>('.modal-footer')!
-
-    const textarea = document.createElement('textarea')
-    textarea.className = 'modal-textarea import-textarea'
-    textarea.rows = 8
-    textarea.placeholder = `${t.rules.bulkImportPlaceholder}\nPROTOCOL,quic,REJECT #singbox`
-    body.append(textarea)
-
-    const cancelBtn = document.createElement('button')
-    cancelBtn.type = 'button'
-    cancelBtn.className = 'btn btn-secondary'
-    cancelBtn.textContent = t.modal.cancel
-
-    const okBtn = document.createElement('button')
-    okBtn.type = 'button'
-    okBtn.className = 'btn btn-primary'
-    okBtn.textContent = t.rules.bulkImportSubmit
-
-    footer.append(cancelBtn, okBtn)
-    overlay.append(card)
-    document.body.append(overlay)
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') finish(null)
-    }
-    document.addEventListener('keydown', onKey)
-    card
-      .querySelector<HTMLButtonElement>('.modal-close')!
-      .addEventListener('click', () => finish(null))
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) finish(null)
-    })
-    cancelBtn.addEventListener('click', () => finish(null))
-    okBtn.addEventListener('click', () => finish(parseBulkRules(textarea.value)))
-    textarea.focus()
-  })
-
 export function createRulesPage(): Page {
   let dirty = false
   let keyHandler: ((e: KeyboardEvent) => void) | null = null
@@ -175,7 +43,6 @@ export function createRulesPage(): Page {
     mount(container: HTMLElement, api: ApiClient): void {
       dirty = false
       let currentConfig: SubscriptionConfig | null = null
-      let activeScopeFilter: 'all-items' | RuleScope = 'all-items'
 
       container.innerHTML = `
         <div class="rules-page">
@@ -436,6 +303,15 @@ export function createRulesPage(): Page {
         dirtyBadge.hidden = !value
       }
 
+      const customRulesEditor = createCustomRulesEditor(
+        customList,
+        () => currentConfig?.customRules ?? [],
+        (rules) => {
+          if (currentConfig) currentConfig.customRules = rules
+        },
+        () => setDirty(true),
+      )
+
       const syncDisabledStates = () => {
         const clashOffline = presetMode.value === 'inline-offline'
         presetApplications.disabled = clashOffline
@@ -455,215 +331,6 @@ export function createRulesPage(): Page {
         presetTelegram.disabled = bothOffline
       }
 
-      const renderCustomRules = () => {
-        if (!currentConfig) return
-        customList.innerHTML = ''
-        const indexed = currentConfig.customRules
-          .map((rule, index) => ({ rule, index }))
-          .filter(({ rule }) =>
-            activeScopeFilter === 'all-items' ? true : (rule.scope ?? 'all') === activeScopeFilter,
-          )
-
-        if (currentConfig.customRules.length === 0 || indexed.length === 0) {
-          customList.innerHTML = `<div class="rules-empty">${t.rules.customEmpty}</div>`
-          return
-        }
-
-        const rulesCount = currentConfig.customRules.length
-        for (const { rule, index } of indexed) {
-          if (!rule.scope) rule.scope = 'all'
-          const row = document.createElement('div')
-          row.className = `custom-rule-row${rule.enabled ? '' : ' is-disabled'}`
-
-          const enabledInput = document.createElement('input')
-          enabledInput.type = 'checkbox'
-          enabledInput.className = 'rule-check'
-          enabledInput.checked = rule.enabled
-          enabledInput.addEventListener('change', () => {
-            rule.enabled = enabledInput.checked
-            row.classList.toggle('is-disabled', !rule.enabled)
-            setDirty(true)
-          })
-
-          const scopeSelect = document.createElement('select')
-          scopeSelect.className = `rule-scope-select scope-${rule.scope}`
-          for (const sc of VALID_RULE_SCOPES) {
-            scopeSelect.append(new Option(SCOPE_LABELS[sc], sc))
-          }
-          scopeSelect.value = rule.scope
-
-          const typeSelect = document.createElement('select')
-          for (const rt of VALID_RULE_TYPES) {
-            typeSelect.append(new Option(rt, rt))
-          }
-          typeSelect.value = rule.type
-
-          const valueInput = document.createElement('input')
-          valueInput.type = 'text'
-          valueInput.value = rule.value
-          valueInput.placeholder = t.rules.ruleValuePlaceholder
-
-          const errSpan = document.createElement('div')
-          errSpan.className = 'rule-err-msg'
-          errSpan.hidden = true
-
-          const refreshValidation = () => {
-            const val = valueInput.value.trim()
-            if (!val) {
-              valueInput.classList.remove('is-invalid')
-              errSpan.hidden = true
-              errSpan.textContent = ''
-              return
-            }
-            const err = validateCustomRuleValue(rule.type, val)
-            valueInput.classList.toggle('is-invalid', err !== null)
-            errSpan.hidden = err === null
-            errSpan.textContent = err ?? ''
-          }
-          refreshValidation()
-
-          const actionSelect = document.createElement('select')
-          for (const ra of VALID_RULE_ACTIONS) {
-            actionSelect.append(new Option(ra, ra))
-          }
-          actionSelect.value = rule.action
-
-          const noResolveWrap = document.createElement('label')
-          noResolveWrap.className = 'form-checkbox rule-no-resolve'
-          const noResolveInput = document.createElement('input')
-          noResolveInput.type = 'checkbox'
-          noResolveInput.checked = Boolean(rule.noResolve)
-          noResolveInput.disabled = !IP_RULE_TYPES.includes(rule.type)
-          const nrSpan = document.createElement('span')
-          nrSpan.textContent = t.rules.noResolveLabel
-          noResolveWrap.append(noResolveInput, nrSpan)
-
-          const commentInput = document.createElement('input')
-          commentInput.type = 'text'
-          commentInput.value = rule.comment ?? ''
-          commentInput.placeholder = t.rules.ruleCommentPlaceholder
-
-          const controls = document.createElement('div')
-          controls.className = 'rule-row-actions'
-
-          const makeBtn = (icon: string, label: string, onClick: () => void, disabled = false) => {
-            const btn = document.createElement('button')
-            btn.type = 'button'
-            btn.className = 'btn-icon node-action-btn'
-            btn.title = label
-            btn.setAttribute('aria-label', label)
-            btn.disabled = disabled
-            btn.innerHTML = icon
-            btn.addEventListener('click', onClick)
-            return btn
-          }
-
-          const canReorder = activeScopeFilter === 'all-items'
-          controls.append(
-            makeBtn(
-              iconArrowUp,
-              t.rules.moveUp,
-              () => {
-                if (!currentConfig || index <= 0) return
-                const list = currentConfig.customRules
-                ;[list[index - 1], list[index]] = [list[index], list[index - 1]]
-                setDirty(true)
-                renderCustomRules()
-              },
-              !canReorder || index === 0,
-            ),
-            makeBtn(
-              iconArrowDown,
-              t.rules.moveDown,
-              () => {
-                if (!currentConfig || index >= currentConfig.customRules.length - 1) return
-                const list = currentConfig.customRules
-                ;[list[index], list[index + 1]] = [list[index + 1], list[index]]
-                setDirty(true)
-                renderCustomRules()
-              },
-              !canReorder || index === rulesCount - 1,
-            ),
-            makeBtn(iconTrash, t.rules.deleteRule, () => {
-              if (!currentConfig) return
-              currentConfig.customRules.splice(index, 1)
-              setDirty(true)
-              renderCustomRules()
-            }),
-          )
-
-          scopeSelect.addEventListener('change', () => {
-            rule.scope = scopeSelect.value as RuleScope
-            scopeSelect.className = `rule-scope-select scope-${rule.scope}`
-            setDirty(true)
-          })
-
-          typeSelect.addEventListener('change', () => {
-            rule.type = typeSelect.value as CustomRuleType
-            if (SINGBOX_ONLY_RULE_TYPES.includes(rule.type) && rule.scope !== 'singbox') {
-              rule.scope = 'singbox'
-              scopeSelect.value = 'singbox'
-              scopeSelect.className = 'rule-scope-select scope-singbox'
-            }
-            const supportsNoResolve = IP_RULE_TYPES.includes(rule.type)
-            noResolveInput.disabled = !supportsNoResolve
-            if (!supportsNoResolve) {
-              noResolveInput.checked = false
-              delete rule.noResolve
-            }
-            if (valueInput.value.trim()) {
-              const cleaned = cleanCustomRuleValue(rule.type, valueInput.value)
-              valueInput.value = cleaned
-              rule.value = cleaned
-            }
-            refreshValidation()
-            setDirty(true)
-          })
-          valueInput.addEventListener('input', () => {
-            rule.value = valueInput.value
-            refreshValidation()
-            setDirty(true)
-          })
-          valueInput.addEventListener('blur', () => {
-            const cleaned = cleanCustomRuleValue(rule.type, valueInput.value)
-            if (cleaned !== valueInput.value) {
-              valueInput.value = cleaned
-              rule.value = cleaned
-              setDirty(true)
-            }
-            refreshValidation()
-          })
-          actionSelect.addEventListener('change', () => {
-            rule.action = actionSelect.value as RuleAction
-            setDirty(true)
-          })
-          noResolveInput.addEventListener('change', () => {
-            if (noResolveInput.checked) rule.noResolve = true
-            else delete rule.noResolve
-            setDirty(true)
-          })
-          commentInput.addEventListener('input', () => {
-            const val = commentInput.value.trim()
-            if (val) rule.comment = val
-            else delete rule.comment
-            setDirty(true)
-          })
-
-          row.append(
-            enabledInput,
-            scopeSelect,
-            typeSelect,
-            valueInput,
-            actionSelect,
-            noResolveWrap,
-            commentInput,
-            controls,
-            errSpan,
-          )
-          customList.append(row)
-        }
-      }
-
       const renderDnsPolicies = () => {
         if (!currentConfig) return
         dnsPolicyList.innerHTML = ''
@@ -675,26 +342,25 @@ export function createRulesPage(): Page {
           domainInput.type = 'text'
           domainInput.value = entry.domain
           domainInput.placeholder = t.rules.dnsPolicyDomainPlaceholder
+          domainInput.addEventListener('input', () => {
+            entry.domain = domainInput.value
+            setDirty(true)
+          })
 
           const serverInput = document.createElement('input')
           serverInput.type = 'text'
           serverInput.value = entry.server
           serverInput.placeholder = t.rules.dnsPolicyServerPlaceholder
+          serverInput.addEventListener('input', () => {
+            entry.server = serverInput.value
+            setDirty(true)
+          })
 
           const delBtn = document.createElement('button')
           delBtn.type = 'button'
           delBtn.className = 'btn-icon node-action-btn'
           delBtn.title = t.rules.dnsPolicyDelete
           delBtn.innerHTML = iconTrash
-
-          domainInput.addEventListener('input', () => {
-            entry.domain = domainInput.value
-            setDirty(true)
-          })
-          serverInput.addEventListener('input', () => {
-            entry.server = serverInput.value
-            setDirty(true)
-          })
           delBtn.addEventListener('click', () => {
             if (!currentConfig) return
             currentConfig.dns.nameserverPolicy.splice(index, 1)
@@ -705,6 +371,23 @@ export function createRulesPage(): Page {
           row.append(domainInput, serverInput, delBtn)
           dnsPolicyList.append(row)
         })
+      }
+
+      const setMirrorSelect = (
+        select: HTMLSelectElement,
+        customInput: HTMLInputElement,
+        raw: string | undefined,
+        fallback: string,
+        presets: ReadonlyArray<{ value: string }>,
+      ) => {
+        const normalized = (raw || fallback).replace(/\/+$/, '')
+        if (presets.some((item) => item.value === normalized)) {
+          select.value = normalized
+          customInput.value = ''
+        } else {
+          select.value = CUSTOM_MIRROR_VALUE
+          customInput.value = normalized
+        }
       }
 
       const populateForm = () => {
@@ -727,28 +410,22 @@ export function createRulesPage(): Page {
         presetCnIp.checked = currentConfig.rulePresets.cnIpDirect
 
         presetMode.value = currentConfig.rulePresets.mode
-        const currentMirror = (
-          currentConfig.rulePresets.ruleSetMirror || DEFAULT_RULESET_MIRROR
-        ).replace(/\/+$/, '')
-        if (RULESET_MIRROR_PRESETS.some((item) => item.value === currentMirror)) {
-          presetMirror.value = currentMirror
-          presetMirrorCustom.value = ''
-        } else {
-          presetMirror.value = CUSTOM_MIRROR_VALUE
-          presetMirrorCustom.value = currentMirror
-        }
+        setMirrorSelect(
+          presetMirror,
+          presetMirrorCustom,
+          currentConfig.rulePresets.ruleSetMirror,
+          DEFAULT_RULESET_MIRROR,
+          RULESET_MIRROR_PRESETS,
+        )
 
         sbRuleMode.value = currentConfig.singbox.ruleSetMode
-        const currentSbMirror = (
-          currentConfig.singbox.ruleSetMirror || DEFAULT_SINGBOX_MIRROR
-        ).replace(/\/+$/, '')
-        if (SINGBOX_MIRROR_PRESETS.some((item) => item.value === currentSbMirror)) {
-          sbMirror.value = currentSbMirror
-          sbMirrorCustom.value = ''
-        } else {
-          sbMirror.value = CUSTOM_MIRROR_VALUE
-          sbMirrorCustom.value = currentSbMirror
-        }
+        setMirrorSelect(
+          sbMirror,
+          sbMirrorCustom,
+          currentConfig.singbox.ruleSetMirror,
+          DEFAULT_SINGBOX_MIRROR,
+          SINGBOX_MIRROR_PRESETS,
+        )
         sbEnableFakeIp.checked = currentConfig.singbox.enableFakeIp
         sbEnableTun.checked = currentConfig.singbox.enableTun
         sbBlockQuic.checked = currentConfig.singbox.blockQuic
@@ -767,7 +444,7 @@ export function createRulesPage(): Page {
         dnsFakeIpExtra.value = currentConfig.dns.extraFakeIpFilter.join('\n')
 
         syncDisabledStates()
-        renderCustomRules()
+        customRulesEditor.render()
         renderDnsPolicies()
       }
 
@@ -881,10 +558,9 @@ export function createRulesPage(): Page {
       const save = async () => {
         const payload = collectConfig()
         if (!payload) return
-        const defaultMsg = `更新规则设置（${payload.customRules.length} 条自定义规则）`
         const message = await showPrompt(
           t.rules.saveDialogMessageLabel,
-          defaultMsg,
+          `更新规则设置（${payload.customRules.length} 条自定义规则）`,
           t.rules.saveDialogTitle,
         )
         if (message === null) return
@@ -958,51 +634,22 @@ export function createRulesPage(): Page {
 
       scopeFilterTabs.querySelectorAll<HTMLButtonElement>('button[data-scope]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          activeScopeFilter = btn.dataset.scope as 'all-items' | RuleScope
+          const scope = btn.dataset.scope as 'all-items' | RuleScope
           scopeFilterTabs
             .querySelectorAll<HTMLButtonElement>('button[data-scope]')
             .forEach((other) => other.classList.toggle('is-active', other === btn))
-          renderCustomRules()
+          customRulesEditor.setScopeFilter(scope)
         })
       })
 
       dedupeRuleBtn.addEventListener('click', () => {
         if (!currentConfig) return
-        const seen = new Set<string>()
-        const before = currentConfig.customRules.length
-        currentConfig.customRules = currentConfig.customRules.filter((rule) => {
-          const cleaned = cleanCustomRuleValue(rule.type, rule.value)
-          if (!cleaned) return true
-          rule.value = cleaned
-          const key = `${rule.scope ?? 'all'}|${rule.type}|${cleaned.toLowerCase()}|${rule.action}`
-          if (seen.has(key)) return false
-          seen.add(key)
-          return true
-        })
-        const removed = before - currentConfig.customRules.length
-        if (removed > 0) {
-          setDirty(true)
-          renderCustomRules()
-          showToast(t.rules.dedupeDone({ count: removed }), 'success')
-        } else {
-          showToast(t.rules.dedupeNone, 'info')
-        }
+        customRulesEditor.dedupe()
       })
 
       addRuleBtn.addEventListener('click', () => {
         if (!currentConfig) return
-        const defaultScope: RuleScope =
-          activeScopeFilter === 'all-items' ? 'all' : activeScopeFilter
-        currentConfig.customRules.push({
-          id: generateId(),
-          enabled: true,
-          scope: defaultScope,
-          type: 'DOMAIN-SUFFIX',
-          value: '',
-          action: 'DIRECT',
-        })
-        setDirty(true)
-        renderCustomRules()
+        customRulesEditor.addRule()
       })
 
       bulkRuleBtn.addEventListener('click', async () => {
@@ -1011,7 +658,7 @@ export function createRulesPage(): Page {
         if (!added || added.length === 0) return
         currentConfig.customRules.push(...added)
         setDirty(true)
-        renderCustomRules()
+        customRulesEditor.render()
         showToast(t.rules.bulkImportSuccess({ count: added.length }), 'success')
       })
 

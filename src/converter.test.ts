@@ -3,6 +3,7 @@ import { parse as parseYaml } from 'yaml'
 import {
   cleanCustomRuleValue,
   createDefaultSubscriptionConfig,
+  parseStoredConfig,
   validateCustomRuleValue,
   validateSubscriptionConfig,
 } from '@shared/schema'
@@ -12,7 +13,6 @@ import {
   isAllowedPublicUserAgent,
   parseExplicitTarget,
 } from './converter/detect'
-import { parseStoredConfig } from './converter/legacy'
 
 describe('client target detection', () => {
   it('parses explicit target query params', () => {
@@ -229,59 +229,20 @@ describe('custom rule cleaning and validation', () => {
   })
 })
 
-describe('legacy YAML migration', () => {
-  it('migrates legacy Clash YAML with DNS, nodes, and inline custom rules', () => {
-    const legacyYaml = `
-dns:
-  enable: true
-  listen: :53
-  fake-ip-filter:
-    - "rule-set:fakeip-filter"
-    - "+.lan"
-    - "+.mycorp.local"
-  nameserver:
-    - https://doh.pub/dns-query
-  nameserver-policy:
-    "+.edu.cn": system
-    "+.intranet.local": 10.0.0.2
-proxies:
-  - name: "Legacy Node"
-    type: vless
-    server: 104.208.73.31
-    port: 443
-    uuid: d50a0e06-b1f1-4e99-9861-6abfce5618f5
-    tls: true
-    flow: xtls-rprx-vision
-    reality-opts:
-      public-key: lGo_LIHhK651IFt8oXJqtzgOadAfHx3w9zMeP8burAc
-      short-id: bffe63b7ab
-      _spider-x: "/drop-me"
-    network: tcp
-proxy-groups:
-  - name: MyGroup
-    type: select
-    proxies:
-      - Legacy Node
-rules:
-  - RULE-SET,private,DIRECT
-  - DOMAIN-SUFFIX,52lxy.top,DIRECT
-  - GEOIP,CN,DIRECT
-  - MATCH,MyGroup
-`
-    const config = parseStoredConfig(legacyYaml)
-    expect(config.schemaVersion).toBe(1)
-    expect(config.settings.proxyGroupName).toBe('MyGroup')
-    expect(config.nodes).toHaveLength(1)
-    expect(config.nodes[0].name).toBe('Legacy Node')
-    expect(config.dns.extraFakeIpFilter).toEqual(['+.mycorp.local'])
-    expect(config.dns.nameserverPolicy).toEqual([
-      { domain: '+.intranet.local', server: '10.0.0.2' },
-    ])
-    expect(config.customRules).toHaveLength(1)
-    expect(config.customRules[0]).toMatchObject({
-      type: 'DOMAIN-SUFFIX',
-      value: '52lxy.top',
-      action: 'DIRECT',
-    })
+describe('parseStoredConfig', () => {
+  it('parses valid structured JSON v1 and normalizes partial configs', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.settings.proxyGroupName = 'MyGroup'
+    expect(parseStoredConfig(JSON.stringify(config)).settings.proxyGroupName).toBe('MyGroup')
+
+    const partial = parseStoredConfig(JSON.stringify({ settings: { proxyGroupName: 'Partial' } }))
+    expect(partial.settings.proxyGroupName).toBe('Partial')
+    expect(partial.singbox.ruleSetMode).toBe('remote-srs')
+    expect(partial.nodes).toEqual([])
+  })
+
+  it('falls back to default config on empty or invalid JSON', () => {
+    expect(parseStoredConfig('')).toEqual(createDefaultSubscriptionConfig())
+    expect(parseStoredConfig('not-valid-json')).toEqual(createDefaultSubscriptionConfig())
   })
 })

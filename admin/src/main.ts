@@ -270,8 +270,6 @@ subscriptionDelete.addEventListener('click', async () => {
       selectSubscription('')
     }
     subscriptions.delete(path)
-    localStorage.removeItem(`clash_admin_draft:${path}`)
-    localStorage.removeItem(`clash_admin_draft_meta:${path}`)
     renderSubscriptions()
     showToast(t.subscriptions.deleted, 'success')
   } catch (error) {
@@ -422,10 +420,9 @@ function router() {
   header.style.display = ''
   mainContent.classList.remove('app-content--login')
 
-  if (hash === '#/nodes' || hash === '#/' || hash === '#/editor') {
+  if (hash === '#/nodes' || hash === '#/') {
     updateNav('nodes')
     updateHeaderTitle('nodes')
-    setContentMode('flow')
     currentPage?.unmount()
     const page = createNodesPage()
     page.mount(mainContent, api)
@@ -433,7 +430,6 @@ function router() {
   } else if (hash === '#/rules') {
     updateNav('rules')
     updateHeaderTitle('rules')
-    setContentMode('flow')
     currentPage?.unmount()
     const page = createRulesPage()
     page.mount(mainContent, api)
@@ -441,7 +437,6 @@ function router() {
   } else if (hash === '#/versions') {
     updateNav('versions')
     updateHeaderTitle('versions')
-    setContentMode('flow')
     currentPage?.unmount()
     const page = createVersionsPage()
     page.mount(mainContent, api)
@@ -449,7 +444,6 @@ function router() {
   } else if (hash === '#/headers') {
     updateNav('headers')
     updateHeaderTitle('headers')
-    setContentMode('flow')
     currentPage?.unmount()
     const page = createHeadersPage()
     page.mount(mainContent, api)
@@ -457,10 +451,6 @@ function router() {
   } else {
     window.location.hash = '#/nodes'
   }
-}
-
-function setContentMode(mode: 'flow' | 'pane'): void {
-  mainContent.classList.toggle('app-content--pane', mode === 'pane')
 }
 
 /** Check if any page has unsaved changes */

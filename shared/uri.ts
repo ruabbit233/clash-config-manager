@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml'
+import { decodeBase64Utf8, encodeBase64Utf8, formatUriHost, stripIpv6Brackets } from './base64'
 import { generateId } from './schema'
 import type {
   Hysteria2Node,
@@ -11,40 +11,7 @@ import type {
   VmessNode,
 } from './types'
 
-export const encodeBase64Utf8 = (input: string): string => {
-  const bytes = new TextEncoder().encode(input)
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i])
-  }
-  return btoa(binary)
-}
-
-export const decodeBase64Utf8 = (input: string): string | null => {
-  const normalized = input.trim().replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/')
-  if (!normalized || !/^[A-Za-z0-9+/=]+$/.test(normalized)) return null
-  const padLen = (4 - (normalized.length % 4)) % 4
-  const padded = normalized + '='.repeat(padLen)
-  try {
-    const binary = atob(padded)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i)
-    }
-    return new TextDecoder('utf-8').decode(bytes)
-  } catch {
-    return null
-  }
-}
-
-export const formatUriHost = (host: string): string => {
-  const clean = host.trim()
-  if (clean.includes(':') && !clean.startsWith('[')) return `[${clean}]`
-  return clean
-}
-
-export const stripIpv6Brackets = (host: string): string =>
-  host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+export { decodeBase64Utf8, encodeBase64Utf8, formatUriHost, stripIpv6Brackets }
 
 const safeDecodeURIComponent = (value: string): string => {
   try {
@@ -116,7 +83,6 @@ const parseVlessUri = (raw: string): VlessNode | null => {
   const params = url.searchParams
   const security = (params.get('security') ?? '').toLowerCase()
   const isReality = security === 'reality'
-  const isTls = isReality || security === 'tls'
   const network = normalizeTransport(params.get('type'))
   const node: VlessNode = {
     id: generateId(),
@@ -128,7 +94,7 @@ const parseVlessUri = (raw: string): VlessNode | null => {
     udp: true,
     uuid,
     network,
-    tls: isTls,
+    tls: isReality || security === 'tls',
   }
 
   const flow = asNonEmpty(params.get('flow'))
@@ -241,16 +207,10 @@ const parseSsUri = (raw: string): ShadowsocksNode | null => {
 
   const atIdx = mainPart.lastIndexOf('@')
   if (atIdx >= 0) {
-    // SIP002 or plain method:password@host:port
     const rawUser = safeDecodeURIComponent(mainPart.slice(0, atIdx))
     hostPortPart = mainPart.slice(atIdx + 1)
-    if (rawUser.includes(':')) {
-      userInfo = rawUser
-    } else {
-      userInfo = decodeBase64Utf8(rawUser)
-    }
+    userInfo = rawUser.includes(':') ? rawUser : decodeBase64Utf8(rawUser)
   } else {
-    // Legacy full-base64: ss://BASE64(method:password@host:port)
     const decoded = decodeBase64Utf8(mainPart)
     if (!decoded) return null
     const decodedAt = decoded.lastIndexOf('@')
@@ -282,8 +242,7 @@ const parseSsUri = (raw: string): ShadowsocksNode | null => {
   }
 
   if (queryStr) {
-    const params = new URLSearchParams(queryStr)
-    const pluginRaw = asNonEmpty(params.get('plugin'))
+    const pluginRaw = asNonEmpty(new URLSearchParams(queryStr).get('plugin'))
     if (pluginRaw) {
       const semiIdx = pluginRaw.indexOf(';')
       if (semiIdx >= 0) {
@@ -300,8 +259,7 @@ const parseSsUri = (raw: string): ShadowsocksNode | null => {
 }
 
 const parseVmessUri = (raw: string): VmessNode | null => {
-  const payload = raw.slice('vmess://'.length).trim()
-  const decoded = decodeBase64Utf8(payload)
+  const decoded = decodeBase64Utf8(raw.slice('vmess://'.length).trim())
   if (!decoded) return null
 
   let json: unknown
@@ -325,9 +283,7 @@ const parseVmessUri = (raw: string): VmessNode | null => {
       : typeof json.aid === 'string'
         ? Number.parseInt(json.aid, 10)
         : 0
-  const alterId = Number.isInteger(alterIdRaw) && alterIdRaw >= 0 ? alterIdRaw : 0
   const network = normalizeTransport(typeof json.net === 'string' ? json.net : 'tcp')
-  const tls = typeof json.tls === 'string' ? json.tls.toLowerCase() === 'tls' : json.tls === true
 
   const node: VmessNode = {
     id: generateId(),
@@ -338,10 +294,10 @@ const parseVmessUri = (raw: string): VmessNode | null => {
     enabled: true,
     udp: true,
     uuid,
-    alterId,
+    alterId: Number.isInteger(alterIdRaw) && alterIdRaw >= 0 ? alterIdRaw : 0,
     cipher: asNonEmpty(json.scy) ?? 'auto',
     network,
-    tls,
+    tls: typeof json.tls === 'string' ? json.tls.toLowerCase() === 'tls' : json.tls === true,
   }
 
   const sni = asNonEmpty(json.sni)
@@ -372,8 +328,7 @@ const parseVmessUri = (raw: string): VmessNode | null => {
 }
 
 const parseHysteria2Uri = (raw: string): Hysteria2Node | null => {
-  const normalized = raw.replace(/^hy2:\/\//i, 'hysteria2://')
-  const url = parseUrlSafe(normalized)
+  const url = parseUrlSafe(raw.replace(/^hy2:\/\//i, 'hysteria2://'))
   if (!url) return null
   const password = safeDecodeURIComponent(
     url.password ? `${url.username}:${url.password}` : url.username,
@@ -602,288 +557,12 @@ export const serializeNodesToBase64 = (nodes: ProxyNode[]): string => {
   return text ? encodeBase64Utf8(text) : ''
 }
 
-const readAlpn = (value: unknown): string[] | undefined => {
-  if (!Array.isArray(value)) return undefined
-  const items = value
-    .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0)
-  return items.length > 0 ? items : undefined
-}
-
-const readWsOpts = (raw: unknown): { path?: string; host?: string } => {
-  if (!isRecord(raw)) return {}
-  const path = asNonEmpty(raw.path)
-  let host: string | undefined
-  if (isRecord(raw.headers)) {
-    host = asNonEmpty(raw.headers.Host ?? raw.headers.host)
-  }
-  return { path, host }
-}
-
-const readGrpcServiceName = (raw: unknown): string | undefined => {
-  if (!isRecord(raw)) return undefined
-  return asNonEmpty(raw['grpc-service-name'])
-}
-
-export const parseClashProxyObject = (raw: Record<string, unknown>): ProxyNode | null => {
-  const rawType = asNonEmpty(raw.type)?.toLowerCase()
-  const name = asNonEmpty(raw.name)
-  const server = asNonEmpty(raw.server)
-  const port = parsePort(
-    typeof raw.port === 'number' || typeof raw.port === 'string' ? raw.port : undefined,
-  )
-  if (!rawType || !name || !server || !port) return null
-
-  const udp = typeof raw.udp === 'boolean' ? raw.udp : undefined
-
-  if (rawType === 'vless') {
-    const uuid = asNonEmpty(raw.uuid)
-    if (!uuid) return null
-    const network = normalizeTransport(typeof raw.network === 'string' ? raw.network : 'tcp')
-    const reality = isRecord(raw['reality-opts']) ? raw['reality-opts'] : undefined
-    const tls = raw.tls === true || Boolean(reality)
-    const node: VlessNode = {
-      id: generateId(),
-      name,
-      type: 'vless',
-      server,
-      port,
-      enabled: true,
-      uuid,
-      network,
-      tls,
-    }
-    if (udp !== undefined) node.udp = udp
-    const flow = asNonEmpty(raw.flow)
-    if (flow) node.flow = flow
-    const servername = asNonEmpty(raw.servername ?? raw.sni)
-    if (servername) node.servername = servername
-    if (typeof raw['skip-cert-verify'] === 'boolean') {
-      node.skipCertVerify = raw['skip-cert-verify']
-    }
-    const fp = asNonEmpty(raw['client-fingerprint'])
-    if (fp) node.clientFingerprint = fp
-    const alpn = readAlpn(raw.alpn)
-    if (alpn) node.alpn = alpn
-    if (reality) {
-      // Intentionally ignore `_spider-x` as Clash/Mihomo cores do not use it.
-      const pk = asNonEmpty(reality['public-key'])
-      if (pk) node.realityPublicKey = pk
-      const sid =
-        typeof reality['short-id'] === 'string'
-          ? reality['short-id'].trim()
-          : typeof reality['short-id'] === 'number'
-            ? String(reality['short-id'])
-            : undefined
-      if (sid) node.realityShortId = sid
-    }
-    if (network === 'ws') {
-      const ws = readWsOpts(raw['ws-opts'])
-      if (ws.path) node.wsPath = ws.path
-      if (ws.host) node.wsHost = ws.host
-    } else if (network === 'grpc') {
-      const serviceName = readGrpcServiceName(raw['grpc-opts'])
-      if (serviceName) node.grpcServiceName = serviceName
-    } else if (network === 'httpupgrade') {
-      const ws = readWsOpts(raw['ws-opts'])
-      if (ws.path) node.httpUpgradePath = ws.path
-      if (ws.host) node.httpUpgradeHost = ws.host
-    }
-    const pe = asNonEmpty(raw['packet-encoding'])
-    if (pe) node.packetEncoding = pe
-    return node
-  }
-
-  if (rawType === 'ss') {
-    const cipher = asNonEmpty(raw.cipher)
-    const password =
-      typeof raw.password === 'string' && raw.password.length > 0 ? raw.password : undefined
-    if (!cipher || !password) return null
-    const node: ShadowsocksNode = {
-      id: generateId(),
-      name,
-      type: 'ss',
-      server,
-      port,
-      enabled: true,
-      cipher,
-      password,
-    }
-    if (udp !== undefined) node.udp = udp
-    const plugin = asNonEmpty(raw.plugin)
-    if (plugin) node.plugin = plugin
-    if (typeof raw['plugin-opts'] === 'string') {
-      const opts = raw['plugin-opts'].trim()
-      if (opts) node.pluginOpts = opts
-    } else if (isRecord(raw['plugin-opts'])) {
-      const pairs = Object.entries(raw['plugin-opts'])
-        .filter(([, v]) => v !== undefined && v !== null)
-        .map(([k, v]) => `${k}=${String(v)}`)
-      if (pairs.length > 0) node.pluginOpts = pairs.join(';')
-    }
-    return node
-  }
-
-  if (rawType === 'trojan') {
-    const password =
-      typeof raw.password === 'string' && raw.password.length > 0 ? raw.password : undefined
-    if (!password) return null
-    const rawNet = normalizeTransport(typeof raw.network === 'string' ? raw.network : 'tcp')
-    const network: TrojanNode['network'] = rawNet === 'httpupgrade' ? 'tcp' : rawNet
-    const node: TrojanNode = {
-      id: generateId(),
-      name,
-      type: 'trojan',
-      server,
-      port,
-      enabled: true,
-      password,
-      network,
-    }
-    if (udp !== undefined) node.udp = udp
-    const sni = asNonEmpty(raw.sni ?? raw.servername)
-    if (sni) node.sni = sni
-    if (typeof raw['skip-cert-verify'] === 'boolean') {
-      node.skipCertVerify = raw['skip-cert-verify']
-    }
-    const fp = asNonEmpty(raw['client-fingerprint'])
-    if (fp) node.clientFingerprint = fp
-    const alpn = readAlpn(raw.alpn)
-    if (alpn) node.alpn = alpn
-    if (network === 'ws') {
-      const ws = readWsOpts(raw['ws-opts'])
-      if (ws.path) node.wsPath = ws.path
-      if (ws.host) node.wsHost = ws.host
-    } else if (network === 'grpc') {
-      const serviceName = readGrpcServiceName(raw['grpc-opts'])
-      if (serviceName) node.grpcServiceName = serviceName
-    }
-    return node
-  }
-
-  if (rawType === 'vmess') {
-    const uuid = asNonEmpty(raw.uuid)
-    if (!uuid) return null
-    const alterIdRaw =
-      typeof raw.alterId === 'number'
-        ? raw.alterId
-        : typeof raw.alterId === 'string'
-          ? Number.parseInt(raw.alterId, 10)
-          : 0
-    const network = normalizeTransport(typeof raw.network === 'string' ? raw.network : 'tcp')
-    const node: VmessNode = {
-      id: generateId(),
-      name,
-      type: 'vmess',
-      server,
-      port,
-      enabled: true,
-      uuid,
-      alterId: Number.isInteger(alterIdRaw) && alterIdRaw >= 0 ? alterIdRaw : 0,
-      cipher: asNonEmpty(raw.cipher) ?? 'auto',
-      network,
-      tls: raw.tls === true,
-    }
-    if (udp !== undefined) node.udp = udp
-    const servername = asNonEmpty(raw.servername ?? raw.sni)
-    if (servername) node.servername = servername
-    if (typeof raw['skip-cert-verify'] === 'boolean') {
-      node.skipCertVerify = raw['skip-cert-verify']
-    }
-    const fp = asNonEmpty(raw['client-fingerprint'])
-    if (fp) node.clientFingerprint = fp
-    const alpn = readAlpn(raw.alpn)
-    if (alpn) node.alpn = alpn
-    if (network === 'ws') {
-      const ws = readWsOpts(raw['ws-opts'])
-      if (ws.path) node.wsPath = ws.path
-      if (ws.host) node.wsHost = ws.host
-    } else if (network === 'grpc') {
-      const serviceName = readGrpcServiceName(raw['grpc-opts'])
-      if (serviceName) node.grpcServiceName = serviceName
-    } else if (network === 'httpupgrade') {
-      const ws = readWsOpts(raw['ws-opts'])
-      if (ws.path) node.httpUpgradePath = ws.path
-      if (ws.host) node.httpUpgradeHost = ws.host
-    }
-    return node
-  }
-
-  if (rawType === 'hysteria2' || rawType === 'hy2') {
-    const password =
-      typeof raw.password === 'string' && raw.password.length > 0 ? raw.password : undefined
-    if (!password) return null
-    const node: Hysteria2Node = {
-      id: generateId(),
-      name,
-      type: 'hysteria2',
-      server,
-      port,
-      enabled: true,
-      password,
-    }
-    if (udp !== undefined) node.udp = udp
-    const sni = asNonEmpty(raw.sni ?? raw.servername)
-    if (sni) node.sni = sni
-    if (typeof raw['skip-cert-verify'] === 'boolean') {
-      node.skipCertVerify = raw['skip-cert-verify']
-    }
-    const alpn = readAlpn(raw.alpn)
-    if (alpn) node.alpn = alpn
-    const obfs = asNonEmpty(raw.obfs)
-    if (obfs && obfs !== 'none') node.obfs = obfs
-    const obfsPassword = asNonEmpty(raw['obfs-password'])
-    if (obfsPassword) node.obfsPassword = obfsPassword
-    const up = asNonEmpty(raw.up)
-    if (up) node.up = up
-    const down = asNonEmpty(raw.down)
-    if (down) node.down = down
-    const ports = asNonEmpty(raw.ports)
-    if (ports) node.ports = ports
-    return node
-  }
-
-  if (rawType === 'tuic') {
-    const uuid = asNonEmpty(raw.uuid)
-    const password = typeof raw.password === 'string' ? raw.password : ''
-    if (!uuid) return null
-    const node: TuicNode = {
-      id: generateId(),
-      name,
-      type: 'tuic',
-      server,
-      port,
-      enabled: true,
-      uuid,
-      password,
-    }
-    if (udp !== undefined) node.udp = udp
-    const sni = asNonEmpty(raw.sni ?? raw.servername)
-    if (sni) node.sni = sni
-    if (typeof raw['skip-cert-verify'] === 'boolean') {
-      node.skipCertVerify = raw['skip-cert-verify']
-    }
-    const alpn = readAlpn(raw.alpn)
-    if (alpn) node.alpn = alpn
-    const cc = asNonEmpty(raw['congestion-controller'])
-    if (cc) node.congestionController = cc
-    const mode = asNonEmpty(raw['udp-relay-mode'])
-    if (mode) node.udpRelayMode = mode
-    if (typeof raw['reduce-rtt'] === 'boolean') node.reduceRtt = raw['reduce-rtt']
-    return node
-  }
-
-  return null
-}
-
 const URI_SCHEME_PATTERN = /^(vless|trojan|ss|vmess|hysteria2|hy2|tuic):\/\//i
 
 const importUriLines = (text: string): { nodes: ProxyNode[]; errors: string[] } => {
   const nodes: ProxyNode[] = []
   const errors: string[] = []
-  const lines = text.split(/\r?\n/)
-  lines.forEach((line, idx) => {
+  text.split(/\r?\n/).forEach((line, idx) => {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith('#')) return
     const parsed = parseProxyUri(trimmed)
@@ -900,50 +579,15 @@ export const importNodesFromText = (text: string): { nodes: ProxyNode[]; errors:
   const trimmed = text.trim()
   if (!trimmed) return { nodes: [], errors: ['输入内容为空'] }
 
-  // 1. Direct multi-line URI list
   if (URI_SCHEME_PATTERN.test(trimmed)) {
     return importUriLines(trimmed)
   }
 
-  // 2. Try Base64-encoded subscription blob
   if (!trimmed.includes(':') && !trimmed.includes(' ')) {
     const decoded = decodeBase64Utf8(trimmed)
     if (decoded && URI_SCHEME_PATTERN.test(decoded.trim())) {
       return importUriLines(decoded)
     }
-  }
-
-  // 3. Try Clash YAML (`proxies:` document or bare YAML proxy list)
-  try {
-    const parsed: unknown = parseYaml(trimmed)
-    const list = Array.isArray(parsed)
-      ? parsed
-      : isRecord(parsed) && Array.isArray(parsed.proxies)
-        ? parsed.proxies
-        : isRecord(parsed) && typeof parsed.type === 'string' && typeof parsed.server === 'string'
-          ? [parsed]
-          : null
-
-    if (list) {
-      const nodes: ProxyNode[] = []
-      const errors: string[] = []
-      list.forEach((item, idx) => {
-        if (!isRecord(item)) {
-          errors.push(`YAML 第 ${idx + 1} 项不是有效的节点对象`)
-          return
-        }
-        const node = parseClashProxyObject(item)
-        if (node) {
-          nodes.push(node)
-        } else {
-          const label = typeof item.name === 'string' ? item.name : `#${idx + 1}`
-          errors.push(`节点 "${label}" 协议不受支持或缺少必填字段`)
-        }
-      })
-      return { nodes, errors }
-    }
-  } catch {
-    // Fall through to URI line parsing error report
   }
 
   return importUriLines(trimmed)

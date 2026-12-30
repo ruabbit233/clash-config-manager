@@ -1,5 +1,6 @@
 import { AI_PROXY_DOMAINS, DEFAULT_SINGBOX_MIRROR } from '@shared/schema'
 import type { CustomRule, ProxyNode, SubscriptionConfig } from '../types'
+import { dedupeNodeNames } from './shared'
 
 const AUTO_GROUP_TAG = '自动选择'
 const DIRECT_TAG = 'direct'
@@ -8,17 +9,6 @@ const CN_DNS_TAG = 'cn-dns'
 const REMOTE_DNS_TAG = 'remote-dns'
 const FAKEIP_DNS_TAG = 'fakeip-dns'
 const TEST_URL = 'http://www.gstatic.com/generate_204'
-
-const dedupeNodeNames = (nodes: ProxyNode[]): Array<{ tag: string; node: ProxyNode }> => {
-  const counts = new Map<string, number>()
-  return nodes.map((node) => {
-    const base = node.name.trim() || `${node.server}:${node.port}`
-    const seen = counts.get(base) ?? 0
-    counts.set(base, seen + 1)
-    const tag = seen === 0 ? base : `${base} (${seen + 1})`
-    return { tag, node }
-  })
-}
 
 const isIpLiteral = (host: string): boolean => {
   const clean = host.trim().replace(/^\[|\]$/g, '')
@@ -349,7 +339,7 @@ export const renderSingboxJson = (config: SubscriptionConfig): string => {
   const groupName = config.settings.proxyGroupName.trim() || 'PROXY'
   const enabledNodes = config.nodes.filter((node) => node.enabled !== false)
   const namedNodes = dedupeNodeNames(enabledNodes)
-  const nodeTags = namedNodes.map((entry) => entry.tag)
+  const nodeTags = namedNodes.map((entry) => entry.name)
   const hasNodes = nodeTags.length > 0
 
   const inbounds: Array<Record<string, unknown>> = [
@@ -402,8 +392,8 @@ export const renderSingboxJson = (config: SubscriptionConfig): string => {
     })
   }
 
-  for (const { tag, node } of namedNodes) {
-    outbounds.push(serializeSingboxOutbound(tag, node))
+  for (const { name, node } of namedNodes) {
+    outbounds.push(serializeSingboxOutbound(name, node))
   }
 
   // Note: sing-box 1.13 removed legacy `block` and `dns` special outbounds.

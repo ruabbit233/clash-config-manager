@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
+import { parseStoredConfig } from '@shared/schema'
 import { renderSubscription } from '../converter'
 import { detectTargetFromUserAgent, parseExplicitTarget } from '../converter/detect'
-import { parseStoredConfig } from '../converter/legacy'
 import { getCurrent, getHeaders } from '../storage'
 import { AUTH_CONFIG, HEADER_CONFIG } from '../types'
 import type { Env } from '../types'

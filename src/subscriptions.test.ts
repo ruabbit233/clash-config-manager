@@ -161,15 +161,25 @@ describe('named subscriptions', () => {
     ])
   })
 
-  it('reads old metadata without a path and serves legacy YAML stored in KV seamlessly', async () => {
+  it('reads old metadata without a path and serves structured JSON across formats', async () => {
     const legacy = { name: 'legacy', createdAt: '2026-01-01T00:00:00.000Z' }
     await env.KV.put('subscription-meta:legacy', JSON.stringify(legacy), { metadata: legacy })
+    const oldConfig = makeConfig('LegacyGrp', 'OldNode')
+    oldConfig.customRules = [
+      {
+        id: 'r1',
+        enabled: true,
+        scope: 'all',
+        type: 'DOMAIN-SUFFIX',
+        value: 'edu.cn',
+        action: 'DIRECT',
+      },
+    ]
     await env.KV.put(
       'subscription:legacy:version:01LEGACY',
       JSON.stringify({
         id: '01LEGACY',
-        content:
-          'proxies:\n  - name: OldNode\n    type: trojan\n    server: old.example.com\n    port: 443\n    password: pw\nproxy-groups:\n  - name: LegacyGrp\n    type: select\n    proxies: [OldNode]\nrules:\n  - DOMAIN-SUFFIX,edu.cn,DIRECT\n  - MATCH,LegacyGrp\n',
+        content: JSON.stringify(oldConfig, null, 2),
         message: 'legacy',
         createdAt: '2026-01-01T00:00:00.000Z',
         contentHash: 'abc',
@@ -180,6 +190,15 @@ describe('named subscriptions', () => {
       JSON.stringify({ versionId: '01LEGACY', updatedAt: '2026-01-01T00:00:00.000Z' }),
     )
 
+    expect(
+      (await request('/api/subscriptions/legacy', 'PATCH', { name: '旧订阅的新名称' })).status,
+    ).toBe(200)
+    expect(await env.KV.get('subscription-meta:legacy', 'json')).toEqual({
+      ...legacy,
+      name: '旧订阅的新名称',
+      path: 'legacy',
+    })
+
     const clashRes = await request('/bus/legacy', 'GET', undefined, false)
     expect(clashRes.status).toBe(200)
     const clashText = await clashRes.text()
@@ -189,8 +208,7 @@ describe('named subscriptions', () => {
     const uriRes = await request('/bus/legacy?target=uri', 'GET', undefined, false)
     expect(uriRes.status).toBe(200)
     expect(uriRes.headers.get('Content-Type')).toContain('text/plain')
-    const decoded = decodeBase64Utf8(await uriRes.text())
-    expect(decoded).toContain('trojan://pw@old.example.com:443')
+    expect(decodeBase64Utf8(await uriRes.text())).toContain('trojan://secret@example.com:443')
   })
 
   it('deletes all paginated data only for the selected path, then allows a fresh subscription there', async () => {

@@ -6,21 +6,11 @@ import {
   IP_RULE_TYPES,
 } from '@shared/schema'
 import type { ProxyNode, SubscriptionConfig } from '../types'
+import { dedupeNodeNames } from './shared'
 
 const AUTO_GROUP_NAME = '自动选择'
 const FALLBACK_GROUP_NAME = '故障转移'
 const TEST_URL = 'http://www.gstatic.com/generate_204'
-
-const dedupeNodeNames = (nodes: ProxyNode[]): Array<{ name: string; node: ProxyNode }> => {
-  const counts = new Map<string, number>()
-  return nodes.map((node) => {
-    const base = node.name.trim() || `${node.server}:${node.port}`
-    const seen = counts.get(base) ?? 0
-    counts.set(base, seen + 1)
-    const uniqueName = seen === 0 ? base : `${base} (${seen + 1})`
-    return { name: uniqueName, node }
-  })
-}
 
 const serializeClashProxy = (name: string, node: ProxyNode): Record<string, unknown> => {
   const out: Record<string, unknown> = {
