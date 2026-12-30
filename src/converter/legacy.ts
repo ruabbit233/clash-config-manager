@@ -43,6 +43,8 @@ const parseLegacyRuleLine = (line: string): CustomRule | null => {
   if (parts.length < 3) return null
   const [rawType, value, rawAction, ...rest] = parts
   const typeUpper = rawType.toUpperCase()
+  // Skip legacy RULE-SET lines (old .mrs providers are replaced by rulePresets).
+  if (typeUpper === 'RULE-SET') return null
   if (!(VALID_RULE_TYPES as readonly string[]).includes(typeUpper)) return null
   const type = typeUpper as CustomRuleType
   if (!value) return null
@@ -53,6 +55,7 @@ const parseLegacyRuleLine = (line: string): CustomRule | null => {
   const rule: CustomRule = {
     id: generateId(),
     enabled: true,
+    scope: 'all',
     type,
     value,
     action: mapLegacyAction(rawAction),

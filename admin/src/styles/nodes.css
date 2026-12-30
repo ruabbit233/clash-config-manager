@@ -286,8 +286,13 @@
 /* Sidebar target copy buttons */
 .subscription-copy-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: var(--space-1);
+}
+
+.subscription-copy-row .btn {
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 .nodes-batch-actions {

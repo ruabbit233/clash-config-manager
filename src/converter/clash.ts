@@ -286,6 +286,7 @@ export const renderClashYaml = (config: SubscriptionConfig): string => {
   const rules: string[] = []
   for (const rule of config.customRules) {
     if (!rule.enabled) continue
+    if (rule.scope === 'singbox' || rule.type === 'PROTOCOL') continue
     const action = rule.action === 'PROXY' ? groupName : rule.action
     const suffix = rule.noResolve && IP_RULE_TYPES.includes(rule.type) ? ',no-resolve' : ''
     rules.push(`${rule.type},${rule.value},${action}${suffix}`)

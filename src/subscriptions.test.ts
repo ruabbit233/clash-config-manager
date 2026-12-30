@@ -325,10 +325,26 @@ describe('named subscriptions', () => {
       env,
     )
     expect(karingRes.status).toBe(200)
-    expect(karingRes.headers.get('Content-Type')).toContain('text/plain')
+    expect(karingRes.headers.get('Content-Type')).toContain('application/json')
     expect(karingRes.headers.get('Vary')).toBe('User-Agent')
-    expect(karingRes.headers.get('ETag')).toBe(`"${first.versionId}:uri"`)
-    expect(decodeBase64Utf8(await karingRes.text())).toContain('#Alpha')
+    expect(karingRes.headers.get('ETag')).toBe(`"${first.versionId}:singbox"`)
+    const karingJson = (await karingRes.json()) as {
+      outbounds: Array<{ tag: string }>
+      route: { default_domain_resolver: string }
+    }
+    expect(karingJson.outbounds.some((o) => o.tag === 'Alpha')).toBe(true)
+    expect(karingJson.route.default_domain_resolver).toBe('bootstrap-dns')
+
+    const uriRes = await app.request(
+      '/bus/abcdefgh',
+      { headers: { 'User-Agent': 'Shadowrocket/2100' } },
+      env,
+    )
+    expect(uriRes.status).toBe(200)
+    expect(uriRes.headers.get('Content-Type')).toContain('text/plain')
+    expect(uriRes.headers.get('Vary')).toBe('User-Agent')
+    expect(uriRes.headers.get('ETag')).toBe(`"${first.versionId}:uri"`)
+    expect(decodeBase64Utf8(await uriRes.text())).toContain('#Alpha')
 
     // Target-scoped ETag short-circuits only matching format
     expect(
@@ -364,6 +380,15 @@ describe('named subscriptions', () => {
     expect(downloadYaml.headers.get('Content-Disposition')).toBe(
       'attachment; filename="abcdefgh.yaml"',
     )
+    const downloadSb = await request(
+      '/bus/abcdefgh/download?target=singbox',
+      'GET',
+      undefined,
+      false,
+    )
+    expect(downloadSb.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="abcdefgh.json"',
+    )
     const downloadUri = await request('/bus/abcdefgh/download?target=uri', 'GET', undefined, false)
     expect(downloadUri.headers.get('Content-Disposition')).toBe(
       'attachment; filename="abcdefgh.txt"',
@@ -371,9 +396,14 @@ describe('named subscriptions', () => {
 
     // Root path rejects unknown browsers but allows proxy UAs and explicit ?target=
     expect((await request('/', 'GET', undefined, false)).status).toBe(404)
-    const rootKaring = await app.request('/', { headers: { 'User-Agent': 'HiddifyNext/2.0' } }, env)
-    expect(rootKaring.status).toBe(200)
-    expect(decodeBase64Utf8(await rootKaring.text())).toContain('#DEFAULT-node')
+    const rootHiddify = await app.request(
+      '/',
+      { headers: { 'User-Agent': 'HiddifyNext/2.0' } },
+      env,
+    )
+    expect(rootHiddify.status).toBe(200)
+    expect(rootHiddify.headers.get('Content-Type')).toContain('application/json')
+    expect(await rootHiddify.text()).toContain('DEFAULT-node')
 
     const rootExplicit = await request('/?target=clash', 'GET', undefined, false)
     expect(rootExplicit.status).toBe(200)

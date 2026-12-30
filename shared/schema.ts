@@ -9,8 +9,12 @@ import type {
   ProxyProtocol,
   RuleAction,
   RulePresetSettings,
+  RuleScope,
   RuleSetMode,
   ShadowsocksNode,
+  SingboxDnsStrategy,
+  SingboxRuleSetMode,
+  SingboxSettings,
   SubscriptionConfig,
   TransportNetwork,
   TrojanNode,
@@ -40,6 +44,15 @@ export const BUILTIN_FAKE_IP_FILTER: readonly string[] = [
 ]
 
 export const DEFAULT_RULESET_MIRROR = 'https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release'
+
+export const DEFAULT_SINGBOX_MIRROR = 'https://cdn.jsdelivr.net/gh'
+
+export const SINGBOX_MIRROR_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
+  { label: 'jsDelivr CDN（默认）', value: DEFAULT_SINGBOX_MIRROR },
+  { label: 'jsDelivr Fastly', value: 'https://fastly.jsdelivr.net/gh' },
+  { label: 'jsDelivr TestingCF', value: 'https://testingcf.jsdelivr.net/gh' },
+  { label: 'GitHub Raw', value: 'https://raw.githubusercontent.com' },
+]
 
 export const RULESET_MIRROR_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
   { label: 'jsDelivr CDN（默认）', value: DEFAULT_RULESET_MIRROR },
@@ -112,13 +125,26 @@ export const cleanCustomRuleValue = (type: CustomRuleType, raw: string): string 
     return clean
   }
 
-  // GEOIP
-  return trimmed.toUpperCase()
+  if (type === 'GEOIP') {
+    return trimmed.toUpperCase()
+  }
+
+  if (type === 'PROTOCOL') {
+    return trimmed.toLowerCase()
+  }
+
+  if (type === 'DST-PORT') {
+    return trimmed.replace(/\s+/g, '')
+  }
+
+  // PROCESS-NAME, RULE-SET
+  return trimmed
 }
 
 export const validateCustomRuleValue = (type: CustomRuleType, value: string): string | null => {
   if (!value) return '规则值不能为空'
-  if (value.includes(',') || /\s/.test(value)) return '不能包含空格或逗号'
+  if (value.includes(',')) return '不能包含逗号'
+  if (type !== 'PROCESS-NAME' && /\s/.test(value)) return '不能包含空格'
 
   if (type === 'DOMAIN' || type === 'DOMAIN-SUFFIX') {
     if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i.test(value)) {
@@ -127,7 +153,19 @@ export const validateCustomRuleValue = (type: CustomRuleType, value: string): st
     return null
   }
 
-  if (type === 'DOMAIN-KEYWORD') {
+  if (type === 'DOMAIN-KEYWORD' || type === 'PROCESS-NAME' || type === 'RULE-SET') {
+    return null
+  }
+
+  if (type === 'DST-PORT') {
+    if (!/^\d+$/.test(value)) return '请输入 1–65535 之间的端口整数'
+    const port = Number.parseInt(value, 10)
+    if (port < 1 || port > 65535) return '端口应在 1–65535 之间'
+    return null
+  }
+
+  if (type === 'PROTOCOL') {
+    if (!/^[a-z0-9_-]+$/i.test(value)) return '请输入有效协议名（如 quic、bittorrent、tls）'
     return null
   }
 
@@ -173,6 +211,8 @@ export const VALID_PROTOCOLS: readonly ProxyProtocol[] = [
 
 export const VALID_NETWORKS: readonly TransportNetwork[] = ['tcp', 'ws', 'grpc', 'httpupgrade']
 
+export const VALID_RULE_SCOPES: readonly RuleScope[] = ['all', 'clash', 'singbox']
+
 export const VALID_RULE_TYPES: readonly CustomRuleType[] = [
   'DOMAIN',
   'DOMAIN-SUFFIX',
@@ -180,7 +220,13 @@ export const VALID_RULE_TYPES: readonly CustomRuleType[] = [
   'IP-CIDR',
   'IP-CIDR6',
   'GEOIP',
+  'PROCESS-NAME',
+  'DST-PORT',
+  'PROTOCOL',
+  'RULE-SET',
 ]
+
+export const SINGBOX_ONLY_RULE_TYPES: readonly CustomRuleType[] = ['PROTOCOL']
 
 export const VALID_RULE_ACTIONS: readonly RuleAction[] = ['DIRECT', 'PROXY', 'REJECT']
 
@@ -213,6 +259,17 @@ export const createDefaultSubscriptionConfig = (): SubscriptionConfig => ({
     nameserver: ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'],
     extraFakeIpFilter: ['+.edu.cn'],
     nameserverPolicy: [],
+  },
+  singbox: {
+    ruleSetMode: 'remote-srs',
+    ruleSetMirror: DEFAULT_SINGBOX_MIRROR,
+    enableTun: false,
+    enableFakeIp: true,
+    blockQuic: false,
+    dnsStrategy: 'prefer_ipv4',
+    cnDns: 'https://dns.alidns.com/dns-query',
+    remoteDns: 'https://1.1.1.1/dns-query',
+    clashApiPort: 9090,
   },
   rulePresets: {
     mode: 'remote-yaml',
@@ -357,6 +414,67 @@ const validateDns = (raw: unknown, errors: string[]): DnsSettings => {
   }
 }
 
+const validateSingboxSettings = (raw: unknown, errors: string[]): SingboxSettings => {
+  const defaults = createDefaultSubscriptionConfig().singbox
+  if (!isRecord(raw)) return defaults
+
+  let ruleSetMode: SingboxRuleSetMode = defaults.ruleSetMode
+  if (raw.ruleSetMode !== undefined) {
+    if (raw.ruleSetMode === 'remote-srs' || raw.ruleSetMode === 'inline-offline') {
+      ruleSetMode = raw.ruleSetMode
+    } else {
+      errors.push('singbox.ruleSetMode must be remote-srs or inline-offline')
+    }
+  }
+
+  let ruleSetMirror = defaults.ruleSetMirror
+  if (raw.ruleSetMirror !== undefined && raw.ruleSetMirror !== '') {
+    const mirror = asOptionalString(raw.ruleSetMirror)
+    if (!mirror || !/^https?:\/\//i.test(mirror)) {
+      errors.push('singbox.ruleSetMirror must start with http:// or https://')
+    } else {
+      ruleSetMirror = mirror.replace(/\/+$/, '')
+    }
+  }
+
+  let dnsStrategy: SingboxDnsStrategy = defaults.dnsStrategy
+  if (raw.dnsStrategy !== undefined) {
+    if (
+      raw.dnsStrategy === 'prefer_ipv4' ||
+      raw.dnsStrategy === 'ipv4_only' ||
+      raw.dnsStrategy === 'prefer_ipv6' ||
+      raw.dnsStrategy === 'ipv6_only'
+    ) {
+      dnsStrategy = raw.dnsStrategy
+    } else {
+      errors.push('singbox.dnsStrategy is invalid')
+    }
+  }
+
+  let clashApiPort: number | undefined = defaults.clashApiPort
+  if (raw.clashApiPort === null || raw.clashApiPort === '') {
+    clashApiPort = undefined
+  } else if (raw.clashApiPort !== undefined) {
+    if (!isValidPort(raw.clashApiPort)) {
+      errors.push('singbox.clashApiPort must be an integer between 1 and 65535')
+    } else {
+      clashApiPort = raw.clashApiPort
+    }
+  }
+
+  return {
+    ruleSetMode,
+    ruleSetMirror,
+    enableTun: asBoolean(raw.enableTun, defaults.enableTun),
+    enableFakeIp: asBoolean(raw.enableFakeIp, defaults.enableFakeIp),
+    blockQuic: asBoolean(raw.blockQuic, defaults.blockQuic),
+    dnsStrategy,
+    cnDns: asOptionalString(raw.cnDns) ?? defaults.cnDns,
+    remoteDns: asOptionalString(raw.remoteDns) ?? defaults.remoteDns,
+    clashApiPort,
+  }
+}
+
 const validateRulePresets = (raw: unknown, errors: string[]): RulePresetSettings => {
   const defaults = createDefaultSubscriptionConfig().rulePresets
   if (!isRecord(raw)) return defaults
@@ -433,9 +551,15 @@ const validateCustomRules = (raw: unknown, errors: string[]): CustomRule[] => {
       return
     }
     const action = item.action as RuleAction
+    const rawScope = item.scope
+    const scope: RuleScope =
+      typeof rawScope === 'string' && (VALID_RULE_SCOPES as readonly string[]).includes(rawScope)
+        ? (rawScope as RuleScope)
+        : 'all'
     const rule: CustomRule = {
       id: asOptionalString(item.id) ?? generateId(),
       enabled: asBoolean(item.enabled, true),
+      scope,
       type,
       value,
       action,
@@ -726,6 +850,7 @@ export const validateSubscriptionConfig = (
   const errors: string[] = []
   const settings = validateSettings(input.settings, errors)
   const dns = validateDns(input.dns, errors)
+  const singbox = validateSingboxSettings(input.singbox, errors)
   const rulePresets = validateRulePresets(input.rulePresets, errors)
   const customRules = validateCustomRules(input.customRules, errors)
 
@@ -751,6 +876,7 @@ export const validateSubscriptionConfig = (
       schemaVersion: 1,
       settings,
       dns,
+      singbox,
       rulePresets,
       customRules,
       nodes,

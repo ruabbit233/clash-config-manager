@@ -19,21 +19,24 @@ describe('client target detection', () => {
     expect(parseExplicitTarget('clash')).toBe('clash')
     expect(parseExplicitTarget('mihomo')).toBe('clash')
     expect(parseExplicitTarget('yaml')).toBe('clash')
+    expect(parseExplicitTarget('singbox')).toBe('singbox')
+    expect(parseExplicitTarget('sing-box')).toBe('singbox')
+    expect(parseExplicitTarget('sfa')).toBe('singbox')
+    expect(parseExplicitTarget('json')).toBe('singbox')
     expect(parseExplicitTarget('uri')).toBe('uri')
     expect(parseExplicitTarget('base64')).toBe('uri')
-    expect(parseExplicitTarget('karing')).toBe('uri')
-    expect(parseExplicitTarget('hiddify')).toBe('uri')
+    expect(parseExplicitTarget('shadowrocket')).toBe('uri')
     expect(parseExplicitTarget('unknown')).toBeNull()
   })
 
   it('detects target from User-Agent', () => {
     expect(detectTargetFromUserAgent('Clash/1.18.0')).toBe('clash')
     expect(detectTargetFromUserAgent('clash-verge/v2.0.0 mihomo')).toBe('clash')
-    expect(detectTargetFromUserAgent('Karing/1.0.28')).toBe('uri')
-    expect(detectTargetFromUserAgent('HiddifyNext/2.5.0')).toBe('uri')
+    expect(detectTargetFromUserAgent('Karing/1.0.28')).toBe('singbox')
+    expect(detectTargetFromUserAgent('HiddifyNext/2.5.0')).toBe('singbox')
+    expect(detectTargetFromUserAgent('sing-box 1.13.0')).toBe('singbox')
     expect(detectTargetFromUserAgent('Shadowrocket/2100')).toBe('uri')
     expect(detectTargetFromUserAgent('v2rayN/6.50')).toBe('uri')
-    expect(detectTargetFromUserAgent('sing-box 1.11.0')).toBe('uri')
   })
 
   it('allows proxy client User-Agents and rejects generic browsers', () => {
@@ -54,16 +57,31 @@ describe('Clash YAML renderer compatibility', () => {
       { domain: '+.corp.local', server: '10.0.0.53' },
     ]
     config.customRules = [
-      { id: 'r1', enabled: true, type: 'DOMAIN-SUFFIX', value: 'edu.cn', action: 'DIRECT' },
+      {
+        id: 'r1',
+        enabled: true,
+        scope: 'all',
+        type: 'DOMAIN-SUFFIX',
+        value: 'edu.cn',
+        action: 'DIRECT',
+      },
       {
         id: 'r2',
         enabled: true,
+        scope: 'all',
         type: 'IP-CIDR',
         value: '10.20.0.0/16',
         action: 'DIRECT',
         noResolve: true,
       },
-      { id: 'r3', enabled: false, type: 'DOMAIN', value: 'disabled.test', action: 'REJECT' },
+      {
+        id: 'r3',
+        enabled: false,
+        scope: 'all',
+        type: 'DOMAIN',
+        value: 'disabled.test',
+        action: 'REJECT',
+      },
     ]
     config.nodes = [
       {

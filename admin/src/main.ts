@@ -58,6 +58,7 @@ const layout = `
       </div>
       <div class="subscription-copy-row">
         <button id="subscription-copy-clash" class="btn btn-secondary btn-sm">${t.subscriptions.copyClash}</button>
+        <button id="subscription-copy-singbox" class="btn btn-secondary btn-sm">${t.subscriptions.copySingbox}</button>
         <button id="subscription-copy-uri" class="btn btn-secondary btn-sm">${t.subscriptions.copyUri}</button>
       </div>
       <button id="subscription-qr" class="btn btn-ghost btn-sm">${iconQr} ${t.subscriptions.qrBtn}</button>
@@ -300,6 +301,18 @@ getElementById<HTMLButtonElement>('subscription-copy-clash').addEventListener('c
   }
 })
 
+getElementById<HTMLButtonElement>('subscription-copy-singbox').addEventListener(
+  'click',
+  async () => {
+    try {
+      await navigator.clipboard.writeText(api.publicUrlWithTarget('singbox'))
+      showToast(t.subscriptions.copiedSingbox, 'success')
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error')
+    }
+  },
+)
+
 getElementById<HTMLButtonElement>('subscription-copy-uri').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(api.publicUrlWithTarget('uri'))
@@ -319,6 +332,7 @@ getElementById<HTMLButtonElement>('subscription-qr').addEventListener('click', a
       tabs: [
         { label: t.subscriptions.qrTabAuto, value: api.publicUrlWithTarget() },
         { label: t.subscriptions.qrTabClash, value: api.publicUrlWithTarget('clash') },
+        { label: t.subscriptions.qrTabSingbox, value: api.publicUrlWithTarget('singbox') },
         { label: t.subscriptions.qrTabUri, value: api.publicUrlWithTarget('uri') },
       ],
     })

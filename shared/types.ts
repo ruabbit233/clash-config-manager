@@ -32,7 +32,9 @@ export type ProxyProtocol = 'vless' | 'ss' | 'trojan' | 'vmess' | 'hysteria2' | 
 
 export type TransportNetwork = 'tcp' | 'ws' | 'grpc' | 'httpupgrade'
 
-export type SubscriptionTarget = 'clash' | 'uri'
+export type SubscriptionTarget = 'clash' | 'singbox' | 'uri'
+
+export type RuleScope = 'all' | 'clash' | 'singbox'
 
 export interface BaseProxyNode {
   id: string
@@ -143,17 +145,38 @@ export type CustomRuleType =
   | 'IP-CIDR'
   | 'IP-CIDR6'
   | 'GEOIP'
+  | 'PROCESS-NAME'
+  | 'DST-PORT'
+  | 'PROTOCOL'
+  | 'RULE-SET'
 
 export type RuleAction = 'DIRECT' | 'PROXY' | 'REJECT'
 
 export interface CustomRule {
   id: string
   enabled: boolean
+  scope: RuleScope
   type: CustomRuleType
   value: string
   action: RuleAction
   noResolve?: boolean
   comment?: string
+}
+
+export type SingboxRuleSetMode = 'remote-srs' | 'inline-offline'
+
+export type SingboxDnsStrategy = 'prefer_ipv4' | 'ipv4_only' | 'prefer_ipv6' | 'ipv6_only'
+
+export interface SingboxSettings {
+  ruleSetMode: SingboxRuleSetMode
+  ruleSetMirror: string
+  enableTun: boolean
+  enableFakeIp: boolean
+  blockQuic: boolean
+  dnsStrategy: SingboxDnsStrategy
+  cnDns: string
+  remoteDns: string
+  clashApiPort?: number
 }
 
 export type RuleSetMode = 'remote-yaml' | 'inline-offline'
@@ -200,6 +223,7 @@ export interface SubscriptionConfig {
   schemaVersion: 1
   settings: BasicProxySettings
   dns: DnsSettings
+  singbox: SingboxSettings
   rulePresets: RulePresetSettings
   customRules: CustomRule[]
   nodes: ProxyNode[]

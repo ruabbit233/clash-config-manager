@@ -135,6 +135,11 @@ export const showPreviewModal = async (
   btnClash.className = 'btn btn-secondary btn-sm'
   btnClash.textContent = t.nodes.previewTabClash
 
+  const btnSingbox = document.createElement('button')
+  btnSingbox.type = 'button'
+  btnSingbox.className = 'btn btn-secondary btn-sm'
+  btnSingbox.textContent = t.nodes.previewTabSingbox
+
   const btnUri = document.createElement('button')
   btnUri.type = 'button'
   btnUri.className = 'btn btn-secondary btn-sm'
@@ -145,7 +150,7 @@ export const showPreviewModal = async (
   btnRaw.className = 'btn btn-secondary btn-sm'
   btnRaw.textContent = t.nodes.previewTabRawUri
 
-  tabs.append(btnClash, btnUri, btnRaw)
+  tabs.append(btnClash, btnSingbox, btnUri, btnRaw)
 
   const pre = document.createElement('pre')
   pre.className = 'preview-output'
@@ -167,16 +172,19 @@ export const showPreviewModal = async (
 
   let currentText = ''
   let cachedClash: string | null = null
+  let cachedSingbox: string | null = null
   let cachedUri: { base64: string; raw: string } | null = null
 
   const setActiveTab = (btn: HTMLButtonElement) => {
-    for (const item of [btnClash, btnUri, btnRaw]) {
+    for (const item of [btnClash, btnSingbox, btnUri, btnRaw]) {
       item.classList.toggle('is-active', item === btn)
     }
   }
 
-  const loadTab = async (tab: 'clash' | 'uri' | 'raw') => {
-    setActiveTab(tab === 'clash' ? btnClash : tab === 'uri' ? btnUri : btnRaw)
+  const loadTab = async (tab: 'clash' | 'singbox' | 'uri' | 'raw') => {
+    setActiveTab(
+      tab === 'clash' ? btnClash : tab === 'singbox' ? btnSingbox : tab === 'uri' ? btnUri : btnRaw,
+    )
     pre.textContent = t.versions.loading
     try {
       if (tab === 'clash') {
@@ -185,6 +193,12 @@ export const showPreviewModal = async (
           cachedClash = res.content
         }
         currentText = cachedClash
+      } else if (tab === 'singbox') {
+        if (cachedSingbox === null) {
+          const res = await api.previewConfig(config, 'singbox')
+          cachedSingbox = res.content
+        }
+        currentText = cachedSingbox
       } else {
         if (cachedUri === null) {
           const res = await api.previewConfig(config, 'uri')
@@ -200,6 +214,7 @@ export const showPreviewModal = async (
   }
 
   btnClash.addEventListener('click', () => void loadTab('clash'))
+  btnSingbox.addEventListener('click', () => void loadTab('singbox'))
   btnUri.addEventListener('click', () => void loadTab('uri'))
   btnRaw.addEventListener('click', () => void loadTab('raw'))
 
