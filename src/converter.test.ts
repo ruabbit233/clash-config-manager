@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
-import { createDefaultSubscriptionConfig } from '@shared/schema'
+import {
+  cleanCustomRuleValue,
+  createDefaultSubscriptionConfig,
+  validateCustomRuleValue,
+  validateSubscriptionConfig,
+} from '@shared/schema'
 import { renderClashYaml } from './converter/clash'
 import {
   detectTargetFromUserAgent,
@@ -147,7 +152,62 @@ describe('Clash YAML renderer compatibility', () => {
     expect(rules).toContain('IP-CIDR,192.168.0.0/16,DIRECT,no-resolve')
     expect(rules).toContain('DOMAIN-SUFFIX,cn,DIRECT')
     expect(rules).toContain('GEOIP,CN,DIRECT')
+    expect(rules).toContain('DOMAIN-SUFFIX,openai.com,PROXY')
+    expect(rules).toContain('DOMAIN-SUFFIX,claude.ai,PROXY')
     expect(rules[rules.length - 1]).toBe('MATCH,PROXY')
+  })
+
+  it('supports rejectAds toggle and custom ruleSetMirror URLs', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.rulePresets.rejectAds = true
+    config.rulePresets.ruleSetMirror =
+      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/clash-rules@release///'
+
+    const validated = validateSubscriptionConfig(config)
+    expect(validated.ok).toBe(true)
+    if (!validated.ok) return
+    expect(validated.data.rulePresets.ruleSetMirror).toBe(
+      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/clash-rules@release',
+    )
+
+    const parsed = parseYaml(renderClashYaml(validated.data)) as Record<string, unknown>
+    const providers = parsed['rule-providers'] as Record<string, { url: string }>
+    expect(providers.reject.url).toBe(
+      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/reject.txt',
+    )
+    expect(parsed.rules as string[]).toContain('RULE-SET,reject,REJECT')
+
+    const disabledAds = createDefaultSubscriptionConfig()
+    disabledAds.rulePresets.rejectAds = false
+    const parsedNoAds = parseYaml(renderClashYaml(disabledAds)) as Record<string, unknown>
+    expect(parsedNoAds.rules as string[]).not.toContain('RULE-SET,reject,REJECT')
+
+    const badMirror = createDefaultSubscriptionConfig()
+    badMirror.rulePresets.ruleSetMirror = 'ftp://invalid.example.com'
+    expect(validateSubscriptionConfig(badMirror).ok).toBe(false)
+  })
+})
+
+describe('custom rule cleaning and validation', () => {
+  it('cleans URLs, wildcards, bare IPs, and GEOIP codes', () => {
+    expect(cleanCustomRuleValue('DOMAIN-SUFFIX', 'https://*.EDU.CN:8443/path?a=1')).toBe('edu.cn')
+    expect(cleanCustomRuleValue('DOMAIN', '+.Example.COM/foo')).toBe('example.com')
+    expect(cleanCustomRuleValue('IP-CIDR', '192.168.1.10')).toBe('192.168.1.10/32')
+    expect(cleanCustomRuleValue('IP-CIDR6', '[2001:db8::1]')).toBe('2001:db8::1/128')
+    expect(cleanCustomRuleValue('GEOIP', 'cn')).toBe('CN')
+  })
+
+  it('validates rule values properly', () => {
+    expect(validateCustomRuleValue('DOMAIN-SUFFIX', 'edu.cn')).toBeNull()
+    expect(validateCustomRuleValue('DOMAIN-SUFFIX', 'bad domain')).not.toBeNull()
+    expect(validateCustomRuleValue('IP-CIDR', '10.0.0.0/8')).toBeNull()
+    expect(validateCustomRuleValue('IP-CIDR', '999.0.0.0/8')).not.toBeNull()
+    expect(validateCustomRuleValue('IP-CIDR', '10.0.0.1')).not.toBeNull()
+    expect(validateCustomRuleValue('IP-CIDR6', 'fe80::/10')).toBeNull()
+    expect(validateCustomRuleValue('IP-CIDR6', 'fe80::/200')).not.toBeNull()
+    expect(validateCustomRuleValue('GEOIP', 'CN')).toBeNull()
+    expect(validateCustomRuleValue('GEOIP', 'PRIVATE')).toBeNull()
+    expect(validateCustomRuleValue('GEOIP', 'CHINA')).not.toBeNull()
   })
 })
 

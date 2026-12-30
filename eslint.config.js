@@ -10,7 +10,7 @@ export default ts.config(
     ignores: ['node_modules', 'dist', '.wrangler', 'admin/dist', 'admin/node_modules'],
   },
   {
-    files: ['src/**/*.ts', 'admin/src/**/*.ts', 'admin/vite.config.ts'],
+    files: ['src/**/*.ts', 'shared/**/*.ts', 'admin/src/**/*.ts', 'admin/vite.config.ts'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unused-vars': [

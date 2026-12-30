@@ -29,6 +29,7 @@ import {
   iconList,
   iconLogout,
   iconMenu,
+  iconQr,
 } from './icons'
 import { getElementById } from './dom'
 
@@ -59,6 +60,7 @@ const layout = `
         <button id="subscription-copy-clash" class="btn btn-secondary btn-sm">${t.subscriptions.copyClash}</button>
         <button id="subscription-copy-uri" class="btn btn-secondary btn-sm">${t.subscriptions.copyUri}</button>
       </div>
+      <button id="subscription-qr" class="btn btn-ghost btn-sm">${iconQr} ${t.subscriptions.qrBtn}</button>
       <code id="subscription-path"></code>
     </div>
     <nav class="sidebar-nav">
@@ -302,6 +304,24 @@ getElementById<HTMLButtonElement>('subscription-copy-uri').addEventListener('cli
   try {
     await navigator.clipboard.writeText(api.publicUrlWithTarget('uri'))
     showToast(t.subscriptions.copiedUri, 'success')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error')
+  }
+})
+
+getElementById<HTMLButtonElement>('subscription-qr').addEventListener('click', async () => {
+  try {
+    const { showQrModal } = await import('./qr')
+    showQrModal({
+      title: t.subscriptions.qrTitle,
+      subtitle: selectedSubscriptionName(),
+      value: api.publicUrlWithTarget(),
+      tabs: [
+        { label: t.subscriptions.qrTabAuto, value: api.publicUrlWithTarget() },
+        { label: t.subscriptions.qrTabClash, value: api.publicUrlWithTarget('clash') },
+        { label: t.subscriptions.qrTabUri, value: api.publicUrlWithTarget('uri') },
+      ],
+    })
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error), 'error')
   }

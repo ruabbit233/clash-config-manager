@@ -69,3 +69,5 @@ export const iconSliders = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M
 export const iconUpload = `<svg viewBox="0 0 20 20" fill="none" ${s}><path d="M10 13V3m0 0L7 6m3-3l3 3M4 17h12"/></svg>`
 
 export const iconDuplicate = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M4 13H3.5A1.5 1.5 0 012 11.5v-8A1.5 1.5 0 013.5 2h8A1.5 1.5 0 0113 3.5V4"/></svg>`
+
+export const iconQr = `<svg viewBox="0 0 20 20" fill="none" ${s}><rect x="3" y="3" width="5.5" height="5.5" rx="0.8"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="0.8"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="0.8"/><path d="M11.5 11.5h2v2h-2zM15 11.5h2M11.5 15h2v2M15 15h2v2h-2"/></svg>`

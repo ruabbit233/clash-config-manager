@@ -1,4 +1,13 @@
-import { IP_RULE_TYPES, VALID_RULE_ACTIONS, VALID_RULE_TYPES, generateId } from '@shared/schema'
+import {
+  DEFAULT_RULESET_MIRROR,
+  IP_RULE_TYPES,
+  RULESET_MIRROR_PRESETS,
+  VALID_RULE_ACTIONS,
+  VALID_RULE_TYPES,
+  cleanCustomRuleValue,
+  generateId,
+  validateCustomRuleValue,
+} from '@shared/schema'
 import type {
   CustomRule,
   CustomRuleType,
@@ -24,6 +33,8 @@ import { showConfirm, showPrompt } from './modal'
 import { showPreviewModal } from './nodes'
 import type { Page } from './page'
 import { showToast } from './toast'
+
+const CUSTOM_MIRROR_VALUE = '__custom__'
 
 const cloneConfig = (config: SubscriptionConfig): SubscriptionConfig =>
   JSON.parse(JSON.stringify(config))
@@ -180,16 +191,27 @@ export function createRulesPage(): Page {
 
           <section class="rules-card card">
             <h3 class="rules-section-title">${t.rules.presetsTitle}</h3>
-            <label class="form-field rules-mode-field">
-              <span class="form-label">${t.rules.ruleModeLabel}</span>
-              <select id="preset-mode">
-                <option value="remote-yaml">${t.rules.ruleModeRemote}</option>
-                <option value="inline-offline">${t.rules.ruleModeOffline}</option>
-              </select>
+            <div class="rules-grid rules-grid--two">
+              <label class="form-field">
+                <span class="form-label">${t.rules.ruleModeLabel}</span>
+                <select id="preset-mode">
+                  <option value="remote-yaml">${t.rules.ruleModeRemote}</option>
+                  <option value="inline-offline">${t.rules.ruleModeOffline}</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span class="form-label">${t.rules.ruleSetMirrorLabel}</span>
+                <select id="preset-mirror"></select>
+              </label>
+            </div>
+            <label id="preset-mirror-custom-wrap" class="form-field rules-mode-field" hidden>
+              <input id="preset-mirror-custom" type="url" placeholder="${t.rules.ruleSetMirrorCustomPlaceholder}" />
             </label>
             <p class="rules-hint">${t.rules.ruleModeHint}</p>
             <div class="rules-presets-grid">
               <label class="form-checkbox"><input id="preset-private" type="checkbox" /><span>${t.rules.presetPrivate}</span></label>
+              <label class="form-checkbox"><input id="preset-ai" type="checkbox" /><span>${t.rules.presetAi}</span></label>
+              <label class="form-checkbox"><input id="preset-reject-ads" type="checkbox" /><span>${t.rules.presetRejectAds}</span></label>
               <label class="form-checkbox"><input id="preset-applications" type="checkbox" /><span>${t.rules.presetApplications}</span></label>
               <label class="form-checkbox"><input id="preset-apple" type="checkbox" /><span>${t.rules.presetApple}</span></label>
               <label class="form-checkbox"><input id="preset-cn-direct" type="checkbox" /><span>${t.rules.presetCnDirect}</span></label>
@@ -203,6 +225,7 @@ export function createRulesPage(): Page {
             <div class="rules-card-head">
               <h3 class="rules-section-title">${t.rules.customTitle}</h3>
               <div class="page-toolbar-group">
+                <button id="rules-dedupe-btn" type="button" class="btn btn-ghost btn-sm">${t.rules.dedupeBtn}</button>
                 <button id="rules-bulk-btn" class="btn btn-secondary btn-sm">${iconUpload} ${t.rules.bulkImportBtn}</button>
                 <button id="rules-add-btn" class="btn btn-secondary btn-sm">${iconPlus} ${t.rules.addRuleBtn}</button>
               </div>
@@ -262,7 +285,12 @@ export function createRulesPage(): Page {
       const basicFallback = getElementById<HTMLInputElement>('basic-fallback')
 
       const presetMode = getElementById<HTMLSelectElement>('preset-mode')
+      const presetMirror = getElementById<HTMLSelectElement>('preset-mirror')
+      const presetMirrorCustomWrap = getElementById<HTMLLabelElement>('preset-mirror-custom-wrap')
+      const presetMirrorCustom = getElementById<HTMLInputElement>('preset-mirror-custom')
       const presetPrivate = getElementById<HTMLInputElement>('preset-private')
+      const presetAi = getElementById<HTMLInputElement>('preset-ai')
+      const presetRejectAds = getElementById<HTMLInputElement>('preset-reject-ads')
       const presetApplications = getElementById<HTMLInputElement>('preset-applications')
       const presetApple = getElementById<HTMLInputElement>('preset-apple')
       const presetCnDirect = getElementById<HTMLInputElement>('preset-cn-direct')
@@ -270,9 +298,15 @@ export function createRulesPage(): Page {
       const presetTelegram = getElementById<HTMLInputElement>('preset-telegram')
       const presetCnIp = getElementById<HTMLInputElement>('preset-cn-ip')
 
+      const dedupeRuleBtn = getElementById<HTMLButtonElement>('rules-dedupe-btn')
       const addRuleBtn = getElementById<HTMLButtonElement>('rules-add-btn')
       const bulkRuleBtn = getElementById<HTMLButtonElement>('rules-bulk-btn')
       const customList = getElementById<HTMLDivElement>('custom-rules-list')
+
+      for (const preset of RULESET_MIRROR_PRESETS) {
+        presetMirror.append(new Option(preset.label, preset.value))
+      }
+      presetMirror.append(new Option(t.rules.ruleSetMirrorCustomOption, CUSTOM_MIRROR_VALUE))
 
       const dnsEnable = getElementById<HTMLInputElement>('dns-enable')
       const dnsIpv6 = getElementById<HTMLInputElement>('dns-ipv6')
@@ -290,10 +324,14 @@ export function createRulesPage(): Page {
 
       const syncPresetDisabledState = () => {
         const isOffline = presetMode.value === 'inline-offline'
+        presetRejectAds.disabled = isOffline
         presetApplications.disabled = isOffline
         presetApple.disabled = isOffline
         presetProxyDomains.disabled = isOffline
         presetTelegram.disabled = isOffline
+        presetMirror.disabled = isOffline
+        presetMirrorCustom.disabled = isOffline
+        presetMirrorCustomWrap.hidden = isOffline || presetMirror.value !== CUSTOM_MIRROR_VALUE
       }
 
       const renderCustomRules = () => {
@@ -329,6 +367,25 @@ export function createRulesPage(): Page {
           valueInput.type = 'text'
           valueInput.value = rule.value
           valueInput.placeholder = t.rules.ruleValuePlaceholder
+
+          const errSpan = document.createElement('div')
+          errSpan.className = 'rule-err-msg'
+          errSpan.hidden = true
+
+          const refreshValidation = () => {
+            const val = valueInput.value.trim()
+            if (!val) {
+              valueInput.classList.remove('is-invalid')
+              errSpan.hidden = true
+              errSpan.textContent = ''
+              return
+            }
+            const err = validateCustomRuleValue(rule.type, val)
+            valueInput.classList.toggle('is-invalid', err !== null)
+            errSpan.hidden = err === null
+            errSpan.textContent = err ?? ''
+          }
+          refreshValidation()
 
           const actionSelect = document.createElement('select')
           for (const ra of VALID_RULE_ACTIONS) {
@@ -407,11 +464,27 @@ export function createRulesPage(): Page {
               noResolveInput.checked = false
               delete rule.noResolve
             }
+            if (valueInput.value.trim()) {
+              const cleaned = cleanCustomRuleValue(rule.type, valueInput.value)
+              valueInput.value = cleaned
+              rule.value = cleaned
+            }
+            refreshValidation()
             setDirty(true)
           })
           valueInput.addEventListener('input', () => {
             rule.value = valueInput.value
+            refreshValidation()
             setDirty(true)
+          })
+          valueInput.addEventListener('blur', () => {
+            const cleaned = cleanCustomRuleValue(rule.type, valueInput.value)
+            if (cleaned !== valueInput.value) {
+              valueInput.value = cleaned
+              rule.value = cleaned
+              setDirty(true)
+            }
+            refreshValidation()
           })
           actionSelect.addEventListener('change', () => {
             rule.action = actionSelect.value as RuleAction
@@ -437,6 +510,7 @@ export function createRulesPage(): Page {
             noResolveWrap,
             commentInput,
             controls,
+            errSpan,
           )
           customList.append(row)
         })
@@ -495,7 +569,20 @@ export function createRulesPage(): Page {
         basicFallback.checked = currentConfig.settings.enableFallback
 
         presetMode.value = currentConfig.rulePresets.mode
+        const currentMirror = (
+          currentConfig.rulePresets.ruleSetMirror || DEFAULT_RULESET_MIRROR
+        ).replace(/\/+$/, '')
+        const matchesPreset = RULESET_MIRROR_PRESETS.some((item) => item.value === currentMirror)
+        if (matchesPreset) {
+          presetMirror.value = currentMirror
+          presetMirrorCustom.value = ''
+        } else {
+          presetMirror.value = CUSTOM_MIRROR_VALUE
+          presetMirrorCustom.value = currentMirror
+        }
         presetPrivate.checked = currentConfig.rulePresets.privateDirect
+        presetAi.checked = currentConfig.rulePresets.aiProxy
+        presetRejectAds.checked = currentConfig.rulePresets.rejectAds
         presetApplications.checked = currentConfig.rulePresets.applicationsDirect
         presetApple.checked = currentConfig.rulePresets.appleDirect
         presetCnDirect.checked = currentConfig.rulePresets.cnDirect
@@ -523,6 +610,27 @@ export function createRulesPage(): Page {
           return null
         }
 
+        const mirrorValue =
+          presetMirror.value === CUSTOM_MIRROR_VALUE
+            ? presetMirrorCustom.value.trim().replace(/\/+$/, '')
+            : presetMirror.value
+        if (mirrorValue && !/^https?:\/\//i.test(mirrorValue)) {
+          showToast(t.rules.ruleSetMirrorInvalid, 'error')
+          return null
+        }
+
+        const cleanedRules: CustomRule[] = []
+        for (const r of currentConfig.customRules) {
+          const cleaned = cleanCustomRuleValue(r.type, r.value)
+          if (!cleaned) continue
+          const err = validateCustomRuleValue(r.type, cleaned)
+          if (err) {
+            showToast(`规则 "${cleaned}" 无效：${err}`, 'error')
+            return null
+          }
+          cleanedRules.push({ ...r, value: cleaned })
+        }
+
         const next: SubscriptionConfig = cloneConfig(currentConfig)
         next.settings = {
           mixedPort: port,
@@ -541,10 +649,11 @@ export function createRulesPage(): Page {
           proxyDomains: presetProxyDomains.checked,
           telegramProxy: presetTelegram.checked,
           cnIpDirect: presetCnIp.checked,
+          aiProxy: presetAi.checked,
+          rejectAds: presetRejectAds.checked,
+          ruleSetMirror: mirrorValue || DEFAULT_RULESET_MIRROR,
         }
-        next.customRules = currentConfig.customRules
-          .filter((r) => r.value.trim().length > 0)
-          .map((r) => ({ ...r, value: r.value.trim() }))
+        next.customRules = cleanedRules
         next.dns = {
           enable: dnsEnable.checked,
           ipv6: dnsIpv6.checked,
@@ -573,9 +682,10 @@ export function createRulesPage(): Page {
       const save = async () => {
         const payload = collectConfig()
         if (!payload) return
+        const defaultMsg = `更新规则设置（${payload.customRules.length} 条自定义规则）`
         const message = await showPrompt(
           t.rules.saveDialogMessageLabel,
-          '',
+          defaultMsg,
           t.rules.saveDialogTitle,
         )
         if (message === null) return
@@ -611,7 +721,11 @@ export function createRulesPage(): Page {
         basicAutoSelect,
         basicFallback,
         presetMode,
+        presetMirror,
+        presetMirrorCustom,
         presetPrivate,
+        presetAi,
+        presetRejectAds,
         presetApplications,
         presetApple,
         presetCnDirect,
@@ -629,6 +743,30 @@ export function createRulesPage(): Page {
       }
 
       presetMode.addEventListener('change', syncPresetDisabledState)
+      presetMirror.addEventListener('change', syncPresetDisabledState)
+
+      dedupeRuleBtn.addEventListener('click', () => {
+        if (!currentConfig) return
+        const seen = new Set<string>()
+        const before = currentConfig.customRules.length
+        currentConfig.customRules = currentConfig.customRules.filter((rule) => {
+          const cleaned = cleanCustomRuleValue(rule.type, rule.value)
+          if (!cleaned) return true
+          rule.value = cleaned
+          const key = `${rule.type}|${cleaned.toLowerCase()}|${rule.action}`
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+        const removed = before - currentConfig.customRules.length
+        if (removed > 0) {
+          setDirty(true)
+          renderCustomRules()
+          showToast(t.rules.dedupeDone({ count: removed }), 'success')
+        } else {
+          showToast(t.rules.dedupeNone, 'info')
+        }
+      })
 
       addRuleBtn.addEventListener('click', () => {
         if (!currentConfig) return

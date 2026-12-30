@@ -2,7 +2,6 @@ import { ApiClient, ApiError } from './api'
 import { showToast } from './toast'
 import { t } from './i18n'
 import { showConfirm, showPrompt, showVersionPreview } from './modal'
-import { renderMergeView } from './mergeView'
 import { formatRelativeTime, formatAbsoluteTime } from './timeFormat'
 import { iconCompare, iconEdit, iconEye, iconTrash, iconSearch, iconClockArrow } from './icons'
 import { getElementById } from './dom'
@@ -363,6 +362,7 @@ export function createVersionsPage(): Page {
           }
           const fromDate = formatAbsoluteTime(new Date(fromSnap.createdAt))
           const toDate = formatAbsoluteTime(new Date(toSnap.createdAt))
+          const { renderMergeView } = await import('./mergeView')
           renderMergeView({
             title: t.versions.compare,
             leftLabel: `${fromDate} - ${fromSnap.contentHash.substring(0, 8)}`,

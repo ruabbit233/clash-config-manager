@@ -167,6 +167,9 @@ export interface RulePresetSettings {
   proxyDomains: boolean
   telegramProxy: boolean
   cnIpDirect: boolean
+  aiProxy: boolean
+  rejectAds: boolean
+  ruleSetMirror?: string
 }
 
 export interface BasicProxySettings {

@@ -1,5 +1,5 @@
 import { generateId } from '@shared/schema'
-import { importNodesFromText, serializeProxyUri } from '@shared/uri'
+import { importNodesFromText, serializeNodesToUriText, serializeProxyUri } from '@shared/uri'
 import type {
   Hysteria2Node,
   ProxyNode,
@@ -24,6 +24,7 @@ import {
   iconEdit,
   iconEye,
   iconPlus,
+  iconQr,
   iconRefresh,
   iconSave,
   iconSearch,
@@ -400,42 +401,91 @@ const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | null> =>
         const grpcService = makeInput(vless?.grpcServiceName ?? '', 'grpc-service')
         const packetEncoding = makeInput(vless?.packetEncoding ?? '', 'xudp')
 
+        const tlsWrap = tlsCheck.wrap
+        const skipCertWrap = skipCert.wrap
+        const flowWrap = makeField(t.nodes.flowLabel, flow)
+        const sniWrap = makeField(t.nodes.sniLabel, sni)
+        const fpWrap = makeField(t.nodes.fpLabel, fp)
+        const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
+        const peWrap = makeField(t.nodes.packetEncodingLabel, packetEncoding)
+        const pkWrap = makeField(t.nodes.realityPkLabel, pk)
+        const sidWrap = makeField(t.nodes.realitySidLabel, sid)
+        const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
+        const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
+        const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
+
+        const syncVlessVisibility = () => {
+          const net = network.value as TransportNetwork
+          const isTls = tlsCheck.input.checked
+          const isWsLike = net === 'ws' || net === 'httpupgrade'
+          const isGrpc = net === 'grpc'
+          const isTcp = net === 'tcp'
+
+          flowWrap.hidden = !isTcp
+          wsPathWrap.hidden = !isWsLike
+          wsHostWrap.hidden = !isWsLike
+          grpcWrap.hidden = !isGrpc
+
+          sniWrap.hidden = !isTls
+          fpWrap.hidden = !isTls
+          alpnWrap.hidden = !isTls
+          skipCertWrap.hidden = !isTls
+          pkWrap.hidden = !isTls
+          sidWrap.hidden = !isTls
+        }
+
+        pk.addEventListener('input', () => {
+          if (pk.value.trim() && !tlsCheck.input.checked) {
+            tlsCheck.input.checked = true
+          }
+          syncVlessVisibility()
+        })
+        network.addEventListener('change', syncVlessVisibility)
+        tlsCheck.input.addEventListener('change', syncVlessVisibility)
+        syncVlessVisibility()
+
         dynamicFields.append(
           makeField(t.nodes.uuidLabel, uuid, true),
           makeField(t.nodes.networkLabel, network),
-          makeField(t.nodes.flowLabel, flow),
-          makeField(t.nodes.sniLabel, sni),
-          makeField(t.nodes.fpLabel, fp),
-          makeField(t.nodes.alpnLabel, alpn),
-          makeField(t.nodes.packetEncodingLabel, packetEncoding),
-          makeField(t.nodes.realityPkLabel, pk),
-          makeField(t.nodes.realitySidLabel, sid),
-          makeField(t.nodes.wsPathLabel, wsPath),
-          makeField(t.nodes.wsHostLabel, wsHost),
-          makeField(t.nodes.grpcServiceLabel, grpcService),
-          tlsCheck.wrap,
-          skipCert.wrap,
+          peWrap,
+          flowWrap,
+          tlsWrap,
+          skipCertWrap,
+          sniWrap,
+          fpWrap,
+          alpnWrap,
+          pkWrap,
+          sidWrap,
+          wsPathWrap,
+          wsHostWrap,
+          grpcWrap,
         )
 
         collectProtocolNode = () => {
           const base = readBase()
           if (!base || !uuid.value.trim()) return null
           const net = network.value as TransportNetwork
+          const hasReality = Boolean(pk.value.trim())
+          const useTls = tlsCheck.input.checked || hasReality
           const node: VlessNode = {
             ...base,
             type: 'vless',
             uuid: uuid.value.trim(),
             network: net,
-            tls: tlsCheck.input.checked || Boolean(pk.value.trim()),
+            tls: useTls,
           }
-          if (flow.value.trim()) node.flow = flow.value.trim()
-          if (sni.value.trim()) node.servername = sni.value.trim()
-          if (skipCert.input.checked) node.skipCertVerify = true
-          if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
-          const alpnList = parseAlpnInput(alpn.value)
-          if (alpnList) node.alpn = alpnList
-          if (pk.value.trim()) node.realityPublicKey = pk.value.trim()
-          if (sid.value.trim()) node.realityShortId = sid.value.trim()
+          if (net === 'tcp' && flow.value.trim()) node.flow = flow.value.trim()
+          if (useTls) {
+            if (sni.value.trim()) node.servername = sni.value.trim()
+            if (skipCert.input.checked) node.skipCertVerify = true
+            if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
+            const alpnList = parseAlpnInput(alpn.value)
+            if (alpnList) node.alpn = alpnList
+            if (hasReality) {
+              node.realityPublicKey = pk.value.trim()
+              if (sid.value.trim()) node.realityShortId = sid.value.trim()
+            }
+          }
           if (net === 'ws') {
             if (wsPath.value.trim()) node.wsPath = wsPath.value.trim()
             if (wsHost.value.trim()) node.wsHost = wsHost.value.trim()
@@ -503,15 +553,28 @@ const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | null> =>
         const grpcService = makeInput(trojan?.grpcServiceName ?? '', 'grpc-service')
         const skipCert = makeCheckbox(t.nodes.skipCertLabel, trojan?.skipCertVerify ?? false)
 
+        const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
+        const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
+        const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
+
+        const syncTrojanVisibility = () => {
+          const net = network.value as TrojanNode['network']
+          wsPathWrap.hidden = net !== 'ws'
+          wsHostWrap.hidden = net !== 'ws'
+          grpcWrap.hidden = net !== 'grpc'
+        }
+        network.addEventListener('change', syncTrojanVisibility)
+        syncTrojanVisibility()
+
         dynamicFields.append(
           makeField(t.nodes.passwordLabel, password, true),
           makeField(t.nodes.networkLabel, network),
           makeField(t.nodes.sniLabel, sni),
           makeField(t.nodes.fpLabel, fp),
           makeField(t.nodes.alpnLabel, alpn),
-          makeField(t.nodes.wsPathLabel, wsPath),
-          makeField(t.nodes.wsHostLabel, wsHost),
-          makeField(t.nodes.grpcServiceLabel, grpcService),
+          wsPathWrap,
+          wsHostWrap,
+          grpcWrap,
           skipCert.wrap,
         )
 
@@ -564,19 +627,43 @@ const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | null> =>
         const tlsCheck = makeCheckbox(t.nodes.tlsLabel, vmess?.tls ?? false)
         const skipCert = makeCheckbox(t.nodes.skipCertLabel, vmess?.skipCertVerify ?? false)
 
+        const sniWrap = makeField(t.nodes.sniLabel, sni)
+        const fpWrap = makeField(t.nodes.fpLabel, fp)
+        const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
+        const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
+        const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
+        const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
+        const skipCertWrap = skipCert.wrap
+
+        const syncVmessVisibility = () => {
+          const net = network.value as TransportNetwork
+          const isTls = tlsCheck.input.checked
+          const isWsLike = net === 'ws' || net === 'httpupgrade'
+          wsPathWrap.hidden = !isWsLike
+          wsHostWrap.hidden = !isWsLike
+          grpcWrap.hidden = net !== 'grpc'
+          sniWrap.hidden = !isTls
+          fpWrap.hidden = !isTls
+          alpnWrap.hidden = !isTls
+          skipCertWrap.hidden = !isTls
+        }
+        network.addEventListener('change', syncVmessVisibility)
+        tlsCheck.input.addEventListener('change', syncVmessVisibility)
+        syncVmessVisibility()
+
         dynamicFields.append(
           makeField(t.nodes.uuidLabel, uuid, true),
           makeField(t.nodes.alterIdLabel, alterId),
           makeField(t.nodes.cipherLabel, cipher),
           makeField(t.nodes.networkLabel, network),
-          makeField(t.nodes.sniLabel, sni),
-          makeField(t.nodes.fpLabel, fp),
-          makeField(t.nodes.alpnLabel, alpn),
-          makeField(t.nodes.wsPathLabel, wsPath),
-          makeField(t.nodes.wsHostLabel, wsHost),
-          makeField(t.nodes.grpcServiceLabel, grpcService),
           tlsCheck.wrap,
-          skipCert.wrap,
+          skipCertWrap,
+          sniWrap,
+          fpWrap,
+          alpnWrap,
+          wsPathWrap,
+          wsHostWrap,
+          grpcWrap,
         )
 
         collectProtocolNode = () => {
@@ -593,11 +680,13 @@ const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | null> =>
             network: net,
             tls: tlsCheck.input.checked,
           }
-          if (sni.value.trim()) node.servername = sni.value.trim()
-          if (skipCert.input.checked) node.skipCertVerify = true
-          if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
-          const alpnList = parseAlpnInput(alpn.value)
-          if (alpnList) node.alpn = alpnList
+          if (tlsCheck.input.checked) {
+            if (sni.value.trim()) node.servername = sni.value.trim()
+            if (skipCert.input.checked) node.skipCertVerify = true
+            if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
+            const alpnList = parseAlpnInput(alpn.value)
+            if (alpnList) node.alpn = alpnList
+          }
           if (net === 'ws') {
             if (wsPath.value.trim()) node.wsPath = wsPath.value.trim()
             if (wsHost.value.trim()) node.wsHost = wsHost.value.trim()
@@ -624,12 +713,20 @@ const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | null> =>
         const down = makeInput(hy2?.down ?? '', '100 Mbps')
         const skipCert = makeCheckbox(t.nodes.skipCertLabel, hy2?.skipCertVerify ?? false)
 
+        const obfsPwWrap = makeField(t.nodes.obfsPasswordLabel, obfsPassword)
+        const syncHy2Visibility = () => {
+          const val = obfs.value.trim().toLowerCase()
+          obfsPwWrap.hidden = !val || val === 'none'
+        }
+        obfs.addEventListener('input', syncHy2Visibility)
+        syncHy2Visibility()
+
         dynamicFields.append(
           makeField(t.nodes.passwordLabel, password, true),
           makeField(t.nodes.sniLabel, sni),
           makeField(t.nodes.alpnLabel, alpn),
           makeField(t.nodes.obfsLabel, obfs),
-          makeField(t.nodes.obfsPasswordLabel, obfsPassword),
+          obfsPwWrap,
           makeField(t.nodes.portsLabel, ports),
           makeField(t.nodes.upLabel, up),
           makeField(t.nodes.downLabel, down),
@@ -648,8 +745,11 @@ const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | null> =>
           if (skipCert.input.checked) node.skipCertVerify = true
           const alpnList = parseAlpnInput(alpn.value)
           if (alpnList) node.alpn = alpnList
-          if (obfs.value.trim()) node.obfs = obfs.value.trim()
-          if (obfsPassword.value.trim()) node.obfsPassword = obfsPassword.value.trim()
+          const obfsVal = obfs.value.trim()
+          if (obfsVal && obfsVal.toLowerCase() !== 'none') {
+            node.obfs = obfsVal
+            if (obfsPassword.value.trim()) node.obfsPassword = obfsPassword.value.trim()
+          }
           if (ports.value.trim()) node.ports = ports.value.trim()
           if (up.value.trim()) node.up = up.value.trim()
           if (down.value.trim()) node.down = down.value.trim()
@@ -786,6 +886,11 @@ export function createNodesPage(): Page {
               <option value="hysteria2">Hysteria2</option>
               <option value="tuic">TUIC</option>
             </select>
+            <div class="nodes-batch-actions">
+              <button id="nodes-enable-all" type="button" class="btn btn-ghost btn-sm">${t.nodes.enableAll}</button>
+              <button id="nodes-disable-all" type="button" class="btn btn-ghost btn-sm">${t.nodes.disableAll}</button>
+              <button id="nodes-copy-all" type="button" class="btn btn-ghost btn-sm">${iconCopy} ${t.nodes.copyAllUri}</button>
+            </div>
             <span id="nodes-summary" class="nodes-summary"></span>
           </div>
 
@@ -798,6 +903,9 @@ export function createNodesPage(): Page {
       const dirtyBadge = getElementById<HTMLSpanElement>('nodes-dirty-badge')
       const searchInput = getElementById<HTMLInputElement>('nodes-search')
       const protocolSelect = getElementById<HTMLSelectElement>('nodes-protocol-filter')
+      const enableAllBtn = getElementById<HTMLButtonElement>('nodes-enable-all')
+      const disableAllBtn = getElementById<HTMLButtonElement>('nodes-disable-all')
+      const copyAllBtn = getElementById<HTMLButtonElement>('nodes-copy-all')
       const importBtn = getElementById<HTMLButtonElement>('nodes-import')
       const addBtn = getElementById<HTMLButtonElement>('nodes-add')
       const previewBtn = getElementById<HTMLButtonElement>('nodes-preview')
@@ -944,6 +1052,18 @@ export function createNodesPage(): Page {
                 showToast(error instanceof Error ? error.message : String(error), 'error')
               }
             }),
+            makeAction(iconQr, t.nodes.showQr, async () => {
+              try {
+                const { showQrModal } = await import('./qr')
+                showQrModal({
+                  title: node.name,
+                  subtitle: `${PROTOCOL_LABELS[node.type]} · ${node.server}:${node.port}`,
+                  value: serializeProxyUri(node),
+                })
+              } catch (error) {
+                showToast(error instanceof Error ? error.message : String(error), 'error')
+              }
+            }),
             makeAction(iconEdit, t.nodes.edit, async () => {
               if (!currentConfig) return
               const updated = await showNodeFormModal(node)
@@ -990,9 +1110,12 @@ export function createNodesPage(): Page {
 
       const save = async () => {
         if (!currentConfig) return
+        const total = currentConfig.nodes.length
+        const enabled = currentConfig.nodes.filter((n) => n.enabled !== false).length
+        const defaultMsg = `更新节点（启用 ${enabled}/${total}）`
         const message = await showPrompt(
           t.nodes.saveDialogMessageLabel,
-          '',
+          defaultMsg,
           t.nodes.saveDialogTitle,
         )
         if (message === null) return
@@ -1050,6 +1173,36 @@ export function createNodesPage(): Page {
       protocolSelect.addEventListener('change', () => {
         protocolFilter = protocolSelect.value
         render()
+      })
+
+      enableAllBtn.addEventListener('click', () => {
+        if (!currentConfig || currentConfig.nodes.length === 0) return
+        for (const node of currentConfig.nodes) node.enabled = true
+        setDirty(true)
+        render()
+      })
+
+      disableAllBtn.addEventListener('click', () => {
+        if (!currentConfig || currentConfig.nodes.length === 0) return
+        for (const node of currentConfig.nodes) node.enabled = false
+        setDirty(true)
+        render()
+      })
+
+      copyAllBtn.addEventListener('click', async () => {
+        if (!currentConfig) return
+        const text = serializeNodesToUriText(currentConfig.nodes)
+        if (!text) {
+          showToast(t.nodes.noEnabledNodes, 'info')
+          return
+        }
+        const count = currentConfig.nodes.filter((n) => n.enabled !== false).length
+        try {
+          await navigator.clipboard.writeText(text)
+          showToast(t.nodes.copiedAllUri({ count }), 'success')
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : String(error), 'error')
+        }
       })
 
       keyHandler = (e: KeyboardEvent) => {

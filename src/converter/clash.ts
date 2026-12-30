@@ -1,5 +1,10 @@
 import { stringify as stringifyYaml } from 'yaml'
-import { BUILTIN_FAKE_IP_FILTER, IP_RULE_TYPES } from '@shared/schema'
+import {
+  AI_PROXY_DOMAINS,
+  BUILTIN_FAKE_IP_FILTER,
+  DEFAULT_RULESET_MIRROR,
+  IP_RULE_TYPES,
+} from '@shared/schema'
 import type { ProxyNode, SubscriptionConfig } from '../types'
 
 const AUTO_GROUP_NAME = '自动选择'
@@ -158,10 +163,9 @@ interface RuleProviderSpec {
   file: string
 }
 
-const LOYALSOLDIER_BASE = 'https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release'
-
 const PROVIDER_SPECS: Record<string, RuleProviderSpec> = {
   private: { key: 'private', behavior: 'domain', file: 'private.txt' },
+  reject: { key: 'reject', behavior: 'domain', file: 'reject.txt' },
   applications: { key: 'applications', behavior: 'classical', file: 'applications.txt' },
   icloud: { key: 'icloud', behavior: 'domain', file: 'icloud.txt' },
   apple: { key: 'apple', behavior: 'domain', file: 'apple.txt' },
@@ -173,10 +177,10 @@ const PROVIDER_SPECS: Record<string, RuleProviderSpec> = {
   cncidr: { key: 'cncidr', behavior: 'ipcidr', file: 'cncidr.txt' },
 }
 
-const makeProvider = (spec: RuleProviderSpec): Record<string, unknown> => ({
+const makeProvider = (spec: RuleProviderSpec, mirrorBase: string): Record<string, unknown> => ({
   type: 'http',
   behavior: spec.behavior,
-  url: `${LOYALSOLDIER_BASE}/${spec.file}`,
+  url: `${mirrorBase}/${spec.file}`,
   path: `./ruleset/${spec.key}.yaml`,
   interval: 86400,
 })
@@ -288,16 +292,30 @@ export const renderClashYaml = (config: SubscriptionConfig): string => {
   }
 
   const presets = config.rulePresets
+  const mirrorBase = (presets.ruleSetMirror?.trim() || DEFAULT_RULESET_MIRROR).replace(/\/+$/, '')
+
+  const pushAiRules = () => {
+    if (!presets.aiProxy) return
+    for (const domain of AI_PROXY_DOMAINS) {
+      rules.push(`DOMAIN-SUFFIX,${domain},${groupName}`)
+    }
+  }
+
   if (presets.mode === 'remote-yaml') {
     const providers: Record<string, unknown> = {}
     const addProvider = (spec: RuleProviderSpec) => {
-      providers[spec.key] = makeProvider(spec)
+      providers[spec.key] = makeProvider(spec, mirrorBase)
     }
 
     if (presets.privateDirect) {
       addProvider(PROVIDER_SPECS.private)
       rules.push(`RULE-SET,${PROVIDER_SPECS.private.key},DIRECT`)
     }
+    if (presets.rejectAds) {
+      addProvider(PROVIDER_SPECS.reject)
+      rules.push(`RULE-SET,${PROVIDER_SPECS.reject.key},REJECT`)
+    }
+    pushAiRules()
     if (presets.applicationsDirect) {
       addProvider(PROVIDER_SPECS.applications)
       rules.push(`RULE-SET,${PROVIDER_SPECS.applications.key},DIRECT`)
@@ -349,6 +367,7 @@ export const renderClashYaml = (config: SubscriptionConfig): string => {
         'IP-CIDR6,fe80::/10,DIRECT,no-resolve',
       )
     }
+    pushAiRules()
     if (presets.cnDirect) {
       rules.push('DOMAIN-SUFFIX,cn,DIRECT')
     }
