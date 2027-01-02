@@ -45,10 +45,27 @@ const parsePort = (raw: string | number | undefined): number | null => {
   return null
 }
 
-const parseBoolParam = (value: string | null): boolean =>
-  value === '1' || value === 'true' || value === 'yes'
+const parseBoolParam = (value: string | undefined): boolean => {
+  if (!value) return false
+  const lower = value.trim().toLowerCase()
+  return lower === '1' || lower === 'true' || lower === 'yes'
+}
 
-const parseAlpnParam = (value: string | null): string[] | undefined => {
+const parseOptionalBoolValue = (value: unknown): boolean | undefined => {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') {
+    if (value === 1) return true
+    if (value === 0) return false
+    return undefined
+  }
+  if (typeof value !== 'string') return undefined
+  const lower = value.trim().toLowerCase()
+  if (lower === '1' || lower === 'true' || lower === 'yes') return true
+  if (lower === '0' || lower === 'false' || lower === 'no') return false
+  return undefined
+}
+
+const parseAlpnParam = (value: string | undefined): string[] | undefined => {
   if (!value) return undefined
   const items = value
     .split(',')
@@ -69,7 +86,7 @@ const parseBandwidthNumber = (raw?: string): string | undefined => {
   return String(Math.round(num))
 }
 
-const parseReservedParam = (raw: string | null): number[] | undefined => {
+const parseReservedParam = (raw: string | undefined): number[] | undefined => {
   if (!raw) return undefined
   const trimmed = raw.trim()
   if (!trimmed) return undefined
@@ -113,6 +130,150 @@ const parseUrlSafe = (raw: string): URL | null => {
   }
 }
 
+const parseRawQuery = (queryStr: string): Map<string, string> => {
+  const map = new Map<string, string>()
+  if (!queryStr) return map
+  for (const part of queryStr.split('&')) {
+    if (!part) continue
+    const eqIdx = part.indexOf('=')
+    if (eqIdx < 0) continue
+    const key = safeDecodeURIComponent(part.slice(0, eqIdx)).trim().toLowerCase()
+    const value = safeDecodeURIComponent(part.slice(eqIdx + 1))
+    if (key) map.set(key, value)
+  }
+  return map
+}
+
+interface CiParams {
+  get: (...keys: string[]) => string | undefined
+}
+
+const createCiParams = (queryStr: string): CiParams => {
+  const map = parseRawQuery(queryStr)
+  return {
+    get: (...keys: string[]) => {
+      for (const key of keys) {
+        const val = map.get(key.toLowerCase())
+        if (val !== undefined) return val
+      }
+      return undefined
+    },
+  }
+}
+
+const createCiParamsFromSearch = (searchParams: URLSearchParams): CiParams => {
+  const map = new Map<string, string>()
+  searchParams.forEach((value, key) => {
+    const lower = key.trim().toLowerCase()
+    if (!map.has(lower)) map.set(lower, value)
+  })
+  return {
+    get: (...keys: string[]) => {
+      for (const key of keys) {
+        const val = map.get(key.toLowerCase())
+        if (val !== undefined) return val
+      }
+      return undefined
+    },
+  }
+}
+
+const parseOptionalInsecure = (params: CiParams): boolean | undefined =>
+  parseOptionalBoolValue(
+    params.get(
+      'insecure',
+      'allowinsecure',
+      'allow_insecure',
+      'skip-cert-verify',
+      'skip_cert_verify',
+    ),
+  )
+
+const parseCertFingerprint = (params: CiParams): string | undefined =>
+  asNonEmpty(
+    params.get(
+      'pinsha256',
+      'pin-sha256',
+      'pin_sha256',
+      'fingerprint',
+      'pcs',
+      'pinnedpeercertsha256',
+    ),
+  )
+
+const splitManualUri = (
+  raw: string,
+  schemePrefixLen: number,
+): { userPart: string; hostPortPart: string; queryStr: string; fragment: string } | null => {
+  const withoutScheme = raw.slice(schemePrefixLen)
+  const hashIdx = withoutScheme.indexOf('#')
+  const fragment = hashIdx >= 0 ? withoutScheme.slice(hashIdx + 1) : ''
+  const mainWithQuery = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme
+
+  const queryIdx = mainWithQuery.indexOf('?')
+  const queryStr = queryIdx >= 0 ? mainWithQuery.slice(queryIdx + 1) : ''
+  const mainPart = queryIdx >= 0 ? mainWithQuery.slice(0, queryIdx) : mainWithQuery
+
+  const atIdx = mainPart.lastIndexOf('@')
+  if (atIdx < 0) return null
+  return {
+    userPart: mainPart.slice(0, atIdx),
+    hostPortPart: mainPart.slice(atIdx + 1),
+    queryStr,
+    fragment,
+  }
+}
+
+const parseAuthorityWithPorts = (
+  rawHostPort: string,
+  defaultPort: number,
+): { server: string; port: number; ports?: string } | null => {
+  const cleaned = rawHostPort.split('/', 1)[0]?.trim() ?? ''
+  if (!cleaned) return null
+
+  let server = ''
+  let portSpec = ''
+
+  if (cleaned.startsWith('[')) {
+    const closeIdx = cleaned.indexOf(']')
+    if (closeIdx < 0) return null
+    server = cleaned.slice(1, closeIdx).trim()
+    const rest = cleaned.slice(closeIdx + 1).trim()
+    if (rest.startsWith(':')) portSpec = rest.slice(1).trim()
+    else if (rest.length > 0) return null
+  } else {
+    const colonIdx = cleaned.lastIndexOf(':')
+    if (colonIdx >= 0) {
+      server = cleaned.slice(0, colonIdx).trim()
+      portSpec = cleaned.slice(colonIdx + 1).trim()
+    } else {
+      server = cleaned
+    }
+  }
+
+  if (!server) return null
+
+  if (!portSpec) {
+    return { server, port: defaultPort }
+  }
+
+  const normalizedPorts = portSpec.replace(/\s+/g, '')
+  if (/^\d+$/.test(normalizedPorts)) {
+    const port = parsePort(normalizedPorts)
+    return port ? { server, port } : null
+  }
+
+  // Multi-port syntax (e.g. 20000-30000 or 443,20000-30000)
+  const firstMatch = /^(\d+)/.exec(normalizedPorts)
+  const firstPort = firstMatch ? parsePort(firstMatch[1]) : null
+  if (!firstPort) return null
+  return {
+    server,
+    port: firstPort,
+    ports: normalizedPorts,
+  }
+}
+
 type TransportTarget = {
   network: TransportNetwork
   wsPath?: string
@@ -128,14 +289,14 @@ type TransportTarget = {
   h2Host?: string
 }
 
-const applyTransportParams = (node: TransportTarget, params: URLSearchParams) => {
+const applyTransportParams = (node: TransportTarget, params: CiParams) => {
   if (node.network === 'ws') {
     const path = asNonEmpty(params.get('path'))
     if (path) node.wsPath = path
     const host = asNonEmpty(params.get('host'))
     if (host) node.wsHost = host
   } else if (node.network === 'grpc') {
-    const serviceName = asNonEmpty(params.get('serviceName'))
+    const serviceName = asNonEmpty(params.get('servicename', 'service_name', 'service-name'))
     if (serviceName) node.grpcServiceName = serviceName
   } else if (node.network === 'httpupgrade') {
     const path = asNonEmpty(params.get('path'))
@@ -190,29 +351,6 @@ const getTransportQueryEntries = (node: TransportTarget): Array<[string, string 
   }
 }
 
-const splitManualUri = (
-  raw: string,
-  schemePrefixLen: number,
-): { userPart: string; hostPortPart: string; queryStr: string; fragment: string } | null => {
-  const withoutScheme = raw.slice(schemePrefixLen)
-  const hashIdx = withoutScheme.indexOf('#')
-  const fragment = hashIdx >= 0 ? withoutScheme.slice(hashIdx + 1) : ''
-  const mainWithQuery = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme
-
-  const queryIdx = mainWithQuery.indexOf('?')
-  const queryStr = queryIdx >= 0 ? mainWithQuery.slice(queryIdx + 1) : ''
-  const mainPart = queryIdx >= 0 ? mainWithQuery.slice(0, queryIdx) : mainWithQuery
-
-  const atIdx = mainPart.lastIndexOf('@')
-  if (atIdx < 0) return null
-  return {
-    userPart: mainPart.slice(0, atIdx),
-    hostPortPart: mainPart.slice(atIdx + 1),
-    queryStr,
-    fragment,
-  }
-}
-
 const parseVlessUri = (raw: string): VlessNode | null => {
   const url = parseUrlSafe(raw)
   if (!url) return null
@@ -221,7 +359,7 @@ const parseVlessUri = (raw: string): VlessNode | null => {
   const port = parsePort(url.port || '443')
   if (!uuid || !server || !port) return null
 
-  const params = url.searchParams
+  const params = createCiParamsFromSearch(url.searchParams)
   const security = (params.get('security') ?? '').toLowerCase()
   const isReality = security === 'reality'
   const network = normalizeTransport(params.get('type'))
@@ -240,25 +378,23 @@ const parseVlessUri = (raw: string): VlessNode | null => {
 
   const flow = asNonEmpty(params.get('flow'))
   if (flow) node.flow = flow
-  const sni = asNonEmpty(params.get('sni') ?? params.get('servername'))
+  const sni = asNonEmpty(params.get('sni', 'servername', 'peer'))
   if (sni) node.servername = sni
-  if (parseBoolParam(params.get('allowInsecure') ?? params.get('insecure'))) {
-    node.skipCertVerify = true
-  }
-  const fp = asNonEmpty(params.get('fp'))
+  const insecure = parseOptionalInsecure(params)
+  if (insecure !== undefined) node.skipCertVerify = insecure
+  const certFp = parseCertFingerprint(params)
+  if (certFp) node.fingerprint = certFp
+  const fp = asNonEmpty(params.get('fp', 'client-fingerprint', 'client_fingerprint'))
   if (fp) node.clientFingerprint = fp
   const alpn = parseAlpnParam(params.get('alpn'))
   if (alpn) node.alpn = alpn
 
   if (isReality) {
-    const pbk = asNonEmpty(params.get('pbk'))
+    const pbk = asNonEmpty(params.get('pbk', 'public-key', 'publickey'))
     if (pbk) node.realityPublicKey = pbk
-    const sid = asNonEmpty(params.get('sid'))
+    const sid = asNonEmpty(params.get('sid', 'short-id', 'shortid'))
     if (sid) node.realityShortId = sid
-    const pqRaw =
-      params.get('support-x25519mlkem768') ??
-      params.get('support_x25519mlkem768') ??
-      params.get('x25519mlkem768')
+    const pqRaw = params.get('support-x25519mlkem768', 'support_x25519mlkem768', 'x25519mlkem768')
     if (parseBoolParam(pqRaw)) {
       node.supportX25519Mlkem768 = true
     }
@@ -271,40 +407,40 @@ const parseVlessUri = (raw: string): VlessNode | null => {
 
   applyTransportParams(node, params)
 
-  const pe = asNonEmpty(params.get('packetEncoding'))
+  const pe = asNonEmpty(params.get('packetencoding', 'packet-encoding', 'packet_encoding'))
   if (pe) node.packetEncoding = pe
 
   return node
 }
 
 const parseTrojanUri = (raw: string): TrojanNode | null => {
-  const url = parseUrlSafe(raw)
-  if (!url) return null
-  const password = safeDecodeURIComponent(url.username)
-  const server = stripIpv6Brackets(url.hostname)
-  const port = parsePort(url.port || '443')
-  if (!password || !server || !port) return null
+  const parts = splitManualUri(raw, 'trojan://'.length)
+  if (!parts) return null
+  const password = safeDecodeURIComponent(parts.userPart)
+  const authority = parseAuthorityWithPorts(parts.hostPortPart, 443)
+  if (!password || !authority) return null
 
-  const params = url.searchParams
+  const params = createCiParams(parts.queryStr)
   const network = normalizeTransport(params.get('type'))
   const node: TrojanNode = {
     id: generateId(),
-    name: defaultName(url.hash, server, port),
+    name: defaultName(parts.fragment, authority.server, authority.port),
     type: 'trojan',
-    server,
-    port,
+    server: authority.server,
+    port: authority.port,
     enabled: true,
     udp: true,
     password,
     network,
   }
 
-  const sni = asNonEmpty(params.get('sni') ?? params.get('peer'))
+  const sni = asNonEmpty(params.get('sni', 'peer', 'servername'))
   if (sni) node.sni = sni
-  if (parseBoolParam(params.get('allowInsecure') ?? params.get('insecure'))) {
-    node.skipCertVerify = true
-  }
-  const fp = asNonEmpty(params.get('fp'))
+  const insecure = parseOptionalInsecure(params)
+  if (insecure !== undefined) node.skipCertVerify = insecure
+  const certFp = parseCertFingerprint(params)
+  if (certFp) node.fingerprint = certFp
+  const fp = asNonEmpty(params.get('fp', 'client-fingerprint', 'client_fingerprint'))
   if (fp) node.clientFingerprint = fp
   const alpn = parseAlpnParam(params.get('alpn'))
   if (alpn) node.alpn = alpn
@@ -373,7 +509,7 @@ const parseSsUri = (raw: string): ShadowsocksNode | null => {
   }
 
   if (queryStr) {
-    const pluginRaw = asNonEmpty(new URLSearchParams(queryStr).get('plugin'))
+    const pluginRaw = asNonEmpty(createCiParams(queryStr).get('plugin'))
     if (pluginRaw) {
       const semiIdx = pluginRaw.indexOf(';')
       if (semiIdx >= 0) {
@@ -415,6 +551,7 @@ const parseVmessUri = (raw: string): VmessNode | null => {
         ? Number.parseInt(json.aid, 10)
         : 0
   const network = normalizeTransport(typeof json.net === 'string' ? json.net : 'tcp')
+  const tls = typeof json.tls === 'string' ? json.tls.toLowerCase() === 'tls' : json.tls === true
 
   const node: VmessNode = {
     id: generateId(),
@@ -428,28 +565,24 @@ const parseVmessUri = (raw: string): VmessNode | null => {
     alterId: Number.isInteger(alterIdRaw) && alterIdRaw >= 0 ? alterIdRaw : 0,
     cipher: asNonEmpty(json.scy) ?? 'auto',
     network,
-    tls: typeof json.tls === 'string' ? json.tls.toLowerCase() === 'tls' : json.tls === true,
+    tls,
   }
 
-  const sni = asNonEmpty(json.sni)
+  const sni = asNonEmpty(json.sni) ?? (tls ? asNonEmpty(json.host) : undefined)
   if (sni) node.servername = sni
+  const certFp = asNonEmpty(json.fingerprint ?? json.pinSHA256 ?? json.pcs)
+  if (certFp) node.fingerprint = certFp
   const fp = asNonEmpty(json.fp)
   if (fp) node.clientFingerprint = fp
   if (typeof json.alpn === 'string') {
     const alpn = parseAlpnParam(json.alpn)
     if (alpn) node.alpn = alpn
   }
-  if (
-    json.allowInsecure === true ||
-    json.allowInsecure === 1 ||
-    json.allowInsecure === '1' ||
-    json.allowInsecure === 'true' ||
-    json.insecure === true ||
-    json.insecure === 1 ||
-    json.insecure === '1' ||
-    json.insecure === 'true'
-  ) {
-    node.skipCertVerify = true
+  const insecure = parseOptionalBoolValue(
+    json.allowInsecure ?? json.insecure ?? json['skip-cert-verify'],
+  )
+  if (insecure !== undefined) {
+    node.skipCertVerify = insecure
   }
 
   if (network === 'ws') {
@@ -485,137 +618,128 @@ const parseVmessUri = (raw: string): VmessNode | null => {
 }
 
 const parseHysteria2Uri = (raw: string): Hysteria2Node | null => {
-  const url = parseUrlSafe(raw.replace(/^hy2:\/\//i, 'hysteria2://'))
-  if (!url) return null
-  const password = safeDecodeURIComponent(
-    url.password ? `${url.username}:${url.password}` : url.username,
-  )
-  const server = stripIpv6Brackets(url.hostname)
-  const port = parsePort(url.port || '443')
-  if (!password || !server || !port) return null
+  const prefixLen = raw.toLowerCase().startsWith('hysteria2://')
+    ? 'hysteria2://'.length
+    : 'hy2://'.length
+  const parts = splitManualUri(raw, prefixLen)
+  if (!parts) return null
 
-  const params = url.searchParams
+  const password = safeDecodeURIComponent(parts.userPart)
+  const authority = parseAuthorityWithPorts(parts.hostPortPart, 443)
+  if (!password || !authority) return null
+
+  const params = createCiParams(parts.queryStr)
   const node: Hysteria2Node = {
     id: generateId(),
-    name: defaultName(url.hash, server, port),
+    name: defaultName(parts.fragment, authority.server, authority.port),
     type: 'hysteria2',
-    server,
-    port,
+    server: authority.server,
+    port: authority.port,
     enabled: true,
     udp: true,
     password,
   }
 
-  const sni = asNonEmpty(params.get('sni'))
+  if (authority.ports) node.ports = authority.ports
+  const sni = asNonEmpty(params.get('sni', 'peer', 'servername'))
   if (sni) node.sni = sni
-  if (parseBoolParam(params.get('insecure') ?? params.get('allowInsecure'))) {
-    node.skipCertVerify = true
-  }
+  const insecure = parseOptionalInsecure(params)
+  if (insecure !== undefined) node.skipCertVerify = insecure
+  const certFp = parseCertFingerprint(params)
+  if (certFp) node.fingerprint = certFp
   const alpn = parseAlpnParam(params.get('alpn'))
   if (alpn) node.alpn = alpn
   const obfs = asNonEmpty(params.get('obfs'))
-  if (obfs && obfs !== 'none') node.obfs = obfs
-  const obfsPassword = asNonEmpty(params.get('obfs-password'))
+  if (obfs && obfs.toLowerCase() !== 'none') node.obfs = obfs
+  const obfsPassword = asNonEmpty(params.get('obfs-password', 'obfs_password', 'obfspassword'))
   if (obfsPassword) node.obfsPassword = obfsPassword
-  const ports = asNonEmpty(params.get('mport'))
+  const ports = asNonEmpty(params.get('mport', 'ports'))
   if (ports) node.ports = ports
-  const up = asNonEmpty(params.get('upmbps') ?? params.get('up'))
+  const hopRaw = params.get('mporthopint', 'hop-interval', 'hop_interval')
+  if (hopRaw && /^\d+$/.test(hopRaw.trim())) {
+    const hop = Number.parseInt(hopRaw.trim(), 10)
+    if (hop > 0) node.hopInterval = hop
+  }
+  const up = asNonEmpty(params.get('upmbps', 'up'))
   if (up) node.up = /^\d+$/.test(up) ? `${up} Mbps` : up
-  const down = asNonEmpty(params.get('downmbps') ?? params.get('down'))
+  const down = asNonEmpty(params.get('downmbps', 'down'))
   if (down) node.down = /^\d+$/.test(down) ? `${down} Mbps` : down
 
   return node
 }
 
 const parseTuicUri = (raw: string): TuicNode | null => {
-  const url = parseUrlSafe(raw)
-  if (!url) return null
-  const uuid = safeDecodeURIComponent(url.username)
-  const password = safeDecodeURIComponent(url.password)
-  const server = stripIpv6Brackets(url.hostname)
-  const port = parsePort(url.port || '443')
-  if (!uuid || !server || !port) return null
+  const parts = splitManualUri(raw, 'tuic://'.length)
+  if (!parts) return null
 
-  const params = url.searchParams
+  const rawAuth = parts.userPart
+  const colonIdx = rawAuth.indexOf(':')
+  const uuid = safeDecodeURIComponent(colonIdx >= 0 ? rawAuth.slice(0, colonIdx) : rawAuth)
+  const password = colonIdx >= 0 ? safeDecodeURIComponent(rawAuth.slice(colonIdx + 1)) : ''
+  const authority = parseAuthorityWithPorts(parts.hostPortPart, 443)
+  if (!uuid || !authority) return null
+
+  const params = createCiParams(parts.queryStr)
   const node: TuicNode = {
     id: generateId(),
-    name: defaultName(url.hash, server, port),
+    name: defaultName(parts.fragment, authority.server, authority.port),
     type: 'tuic',
-    server,
-    port,
+    server: authority.server,
+    port: authority.port,
     enabled: true,
     udp: true,
     uuid,
     password,
   }
 
-  const sni = asNonEmpty(params.get('sni'))
+  const sni = asNonEmpty(params.get('sni', 'peer', 'servername'))
   if (sni) node.sni = sni
-  if (parseBoolParam(params.get('allow_insecure') ?? params.get('allowInsecure'))) {
-    node.skipCertVerify = true
-  }
+  const insecure = parseOptionalInsecure(params)
+  if (insecure !== undefined) node.skipCertVerify = insecure
+  const certFp = parseCertFingerprint(params)
+  if (certFp) node.fingerprint = certFp
   const alpn = parseAlpnParam(params.get('alpn'))
   if (alpn) node.alpn = alpn
-  const cc = asNonEmpty(params.get('congestion_control'))
+  const cc = asNonEmpty(params.get('congestion_control', 'congestion-controller'))
   if (cc) node.congestionController = cc
-  const mode = asNonEmpty(params.get('udp_relay_mode'))
+  const mode = asNonEmpty(params.get('udp_relay_mode', 'udp-relay-mode'))
   if (mode) node.udpRelayMode = mode
-  if (parseBoolParam(params.get('reduce_rtt'))) node.reduceRtt = true
+  if (parseBoolParam(params.get('reduce_rtt', 'reduce-rtt'))) node.reduceRtt = true
 
   return node
 }
 
 const parseAnytlsUri = (raw: string): AnytlsNode | null => {
-  const url = parseUrlSafe(raw)
-  if (!url) return null
-  const password = safeDecodeURIComponent(
-    url.password ? `${url.username}:${url.password}` : url.username,
-  )
-  const server = stripIpv6Brackets(url.hostname)
-  const port = parsePort(url.port || '443')
-  if (!password || !server || !port) return null
+  const parts = splitManualUri(raw, 'anytls://'.length)
+  if (!parts) return null
+  const password = safeDecodeURIComponent(parts.userPart)
+  const authority = parseAuthorityWithPorts(parts.hostPortPart, 443)
+  if (!password || !authority) return null
 
-  const params = url.searchParams
+  const params = createCiParams(parts.queryStr)
   const node: AnytlsNode = {
     id: generateId(),
-    name: defaultName(url.hash, server, port),
+    name: defaultName(parts.fragment, authority.server, authority.port),
     type: 'anytls',
-    server,
-    port,
+    server: authority.server,
+    port: authority.port,
     enabled: true,
     udp: true,
     password,
   }
 
-  const sni = asNonEmpty(params.get('sni') ?? params.get('peer'))
+  const sni = asNonEmpty(params.get('sni', 'peer', 'servername'))
   if (sni) node.sni = sni
-  if (
-    parseBoolParam(
-      params.get('insecure') ?? params.get('allowInsecure') ?? params.get('skip-cert-verify'),
-    )
-  ) {
-    node.skipCertVerify = true
-  }
-  const fp = asNonEmpty(params.get('fp') ?? params.get('client-fingerprint'))
+  const insecure = parseOptionalInsecure(params)
+  if (insecure !== undefined) node.skipCertVerify = insecure
+  const certFp = parseCertFingerprint(params)
+  if (certFp) node.fingerprint = certFp
+  const fp = asNonEmpty(params.get('fp', 'client-fingerprint', 'client_fingerprint'))
   if (fp) node.clientFingerprint = fp
   const alpn = parseAlpnParam(params.get('alpn'))
   if (alpn) node.alpn = alpn
 
   return node
-}
-
-const parseRawQuery = (queryStr: string): Map<string, string> => {
-  const map = new Map<string, string>()
-  if (!queryStr) return map
-  for (const part of queryStr.split('&')) {
-    if (!part) continue
-    const eqIdx = part.indexOf('=')
-    if (eqIdx < 0) continue
-    const key = safeDecodeURIComponent(part.slice(0, eqIdx)).trim().toLowerCase()
-    const value = safeDecodeURIComponent(part.slice(eqIdx + 1))
-    if (key) map.set(key, value)
-  }
-  return map
 }
 
 const parseWireguardUri = (raw: string): WireguardNode | null => {
@@ -626,12 +750,10 @@ const parseWireguardUri = (raw: string): WireguardNode | null => {
   if (!parts) return null
 
   const privateKey = safeDecodeURIComponent(parts.userPart).trim()
-  const hostUrl = parseUrlSafe(`http://${parts.hostPortPart}`)
-  if (!hostUrl) return null
-  const server = stripIpv6Brackets(hostUrl.hostname)
-  const port = parsePort(hostUrl.port || '51820')
-  const params = parseRawQuery(parts.queryStr)
-  const publicKey = asNonEmpty(params.get('publickey') ?? params.get('public-key'))
+  const authority = parseAuthorityWithPorts(parts.hostPortPart, 51820)
+  if (!authority) return null
+  const params = createCiParams(parts.queryStr)
+  const publicKey = asNonEmpty(params.get('publickey', 'public-key', 'public_key'))
   const addrRaw = asNonEmpty(params.get('address')) ?? ''
   const addrs = addrRaw
     .split(',')
@@ -640,14 +762,14 @@ const parseWireguardUri = (raw: string): WireguardNode | null => {
   const ip = addrs.find((a) => !a.includes(':'))
   const ipv6 = addrs.find((a) => a.includes(':'))
 
-  if (!privateKey || !server || !port || !publicKey || !ip) return null
+  if (!privateKey || !publicKey || !ip) return null
 
   const node: WireguardNode = {
     id: generateId(),
-    name: defaultName(parts.fragment, server, port),
+    name: defaultName(parts.fragment, authority.server, authority.port),
     type: 'wireguard',
-    server,
-    port,
+    server: authority.server,
+    port: authority.port,
     enabled: true,
     udp: true,
     privateKey,
@@ -655,9 +777,9 @@ const parseWireguardUri = (raw: string): WireguardNode | null => {
     ip,
   }
   if (ipv6) node.ipv6 = ipv6
-  const psk = asNonEmpty(params.get('presharedkey') ?? params.get('psk'))
+  const psk = asNonEmpty(params.get('presharedkey', 'pre-shared-key', 'psk'))
   if (psk) node.preSharedKey = psk
-  const reserved = parseReservedParam(params.get('reserved') ?? null)
+  const reserved = parseReservedParam(params.get('reserved'))
   if (reserved) node.reserved = reserved
   const mtuRaw = params.get('mtu')
   if (mtuRaw && /^\d+$/.test(mtuRaw.trim())) {
@@ -703,18 +825,15 @@ const parseSocksUri = (raw: string): Socks5Node | null => {
     }
   }
 
-  const hostUrl = parseUrlSafe(`http://${hostPortPart}`)
-  if (!hostUrl) return null
-  const server = stripIpv6Brackets(hostUrl.hostname)
-  const port = parsePort(hostUrl.port || '1080')
-  if (!server || !port) return null
+  const authority = parseAuthorityWithPorts(hostPortPart, 1080)
+  if (!authority) return null
 
   const node: Socks5Node = {
     id: generateId(),
-    name: defaultName(fragment, server, port),
+    name: defaultName(fragment, authority.server, authority.port),
     type: 'socks5',
-    server,
-    port,
+    server: authority.server,
+    port: authority.port,
     enabled: true,
     udp: true,
   }
@@ -722,13 +841,14 @@ const parseSocksUri = (raw: string): Socks5Node | null => {
   if (password) node.password = password
 
   if (queryStr) {
-    const params = new URLSearchParams(queryStr)
+    const params = createCiParams(queryStr)
     if (parseBoolParam(params.get('tls'))) node.tls = true
-    const sni = asNonEmpty(params.get('sni'))
+    const sni = asNonEmpty(params.get('sni', 'servername', 'peer'))
     if (sni) node.sni = sni
-    if (parseBoolParam(params.get('allowInsecure') ?? params.get('insecure'))) {
-      node.skipCertVerify = true
-    }
+    const insecure = parseOptionalInsecure(params)
+    if (insecure !== undefined) node.skipCertVerify = insecure
+    const certFp = parseCertFingerprint(params)
+    if (certFp) node.fingerprint = certFp
   }
   return node
 }
@@ -760,12 +880,13 @@ const parseHttpProxyUri = (raw: string): HttpProxyNode | null => {
   if (url.password) node.password = safeDecodeURIComponent(url.password)
   if (isHttps) node.tls = true
 
-  const params = url.searchParams
-  const sni = asNonEmpty(params.get('sni'))
+  const params = createCiParamsFromSearch(url.searchParams)
+  const sni = asNonEmpty(params.get('sni', 'servername', 'peer'))
   if (sni) node.sni = sni
-  if (parseBoolParam(params.get('allowInsecure') ?? params.get('insecure'))) {
-    node.skipCertVerify = true
-  }
+  const insecure = parseOptionalInsecure(params)
+  if (insecure !== undefined) node.skipCertVerify = insecure
+  const certFp = parseCertFingerprint(params)
+  if (certFp) node.fingerprint = certFp
   return node
 }
 
@@ -811,6 +932,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
         ['fp', node.clientFingerprint],
         ['alpn', node.alpn?.join(',')],
         ['allowInsecure', node.skipCertVerify ? '1' : undefined],
+        ['pcs', node.fingerprint],
         ['pbk', node.realityPublicKey],
         ['sid', node.realityShortId],
         [
@@ -831,6 +953,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
         ['fp', node.clientFingerprint],
         ['alpn', node.alpn?.join(',')],
         ['allowInsecure', node.skipCertVerify ? '1' : undefined],
+        ['pinSHA256', node.fingerprint],
         ...getTransportQueryEntries(node),
       ])
       return `trojan://${encodeURIComponent(node.password)}@${host}:${node.port}${query}#${tag}`
@@ -862,6 +985,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
       }
       if (node.servername) payload.sni = node.servername
       if (node.clientFingerprint) payload.fp = node.clientFingerprint
+      if (node.fingerprint) payload.fingerprint = node.fingerprint
       if (node.alpn?.length) payload.alpn = node.alpn.join(',')
       if (node.skipCertVerify) payload.allowInsecure = true
       if (node.network === 'ws') {
@@ -888,10 +1012,12 @@ export const serializeProxyUri = (node: ProxyNode): string => {
       const query = buildQuery([
         ['sni', node.sni],
         ['insecure', node.skipCertVerify ? '1' : undefined],
+        ['pinSHA256', node.fingerprint],
         ['alpn', node.alpn?.join(',')],
         ['obfs', node.obfs],
         ['obfs-password', node.obfsPassword],
         ['mport', node.ports],
+        ['mportHopInt', node.hopInterval ? String(node.hopInterval) : undefined],
         ['upmbps', parseBandwidthNumber(node.up)],
         ['downmbps', parseBandwidthNumber(node.down)],
       ])
@@ -905,6 +1031,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
         ['congestion_control', node.congestionController],
         ['udp_relay_mode', node.udpRelayMode],
         ['allow_insecure', node.skipCertVerify ? '1' : undefined],
+        ['pinSHA256', node.fingerprint],
         ['reduce_rtt', node.reduceRtt ? '1' : undefined],
       ])
       return `tuic://${encodeURIComponent(node.uuid)}:${encodeURIComponent(node.password)}@${host}:${node.port}${query}#${tag}`
@@ -916,6 +1043,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
         ['fp', node.clientFingerprint],
         ['alpn', node.alpn?.join(',')],
         ['insecure', node.skipCertVerify ? '1' : undefined],
+        ['pinSHA256', node.fingerprint],
       ])
       return `anytls://${encodeURIComponent(node.password)}@${host}:${node.port}${query}#${tag}`
     }
@@ -942,6 +1070,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
         ['tls', node.tls ? '1' : undefined],
         ['sni', node.sni],
         ['allowInsecure', node.skipCertVerify ? '1' : undefined],
+        ['pinSHA256', node.fingerprint],
       ])
       return `socks5://${auth}${host}:${node.port}${query}#${tag}`
     }
@@ -956,6 +1085,7 @@ export const serializeProxyUri = (node: ProxyNode): string => {
       const query = buildQuery([
         ['sni', node.sni],
         ['allowInsecure', node.skipCertVerify ? '1' : undefined],
+        ['pinSHA256', node.fingerprint],
       ])
       return `${scheme}://${auth}${host}:${node.port}${query}#${tag}`
     }
@@ -966,24 +1096,24 @@ export const getNodeDuplicateKey = (node: ProxyNode): string => {
   const base = `${node.type}|${node.server.trim().toLowerCase()}|${node.port}`
   switch (node.type) {
     case 'vless':
-      return `${base}|${node.uuid}|${node.network}|${node.servername ?? ''}|${node.realityPublicKey ?? ''}|${node.wsPath ?? node.httpUpgradePath ?? node.xhttpPath ?? node.h2Path ?? node.grpcServiceName ?? ''}|${node.xhttpMode ?? ''}`
+      return `${base}|${node.uuid}|${node.network}|${node.servername ?? ''}|${node.realityPublicKey ?? ''}|${node.fingerprint ?? ''}|${node.wsPath ?? node.httpUpgradePath ?? node.xhttpPath ?? node.h2Path ?? node.grpcServiceName ?? ''}|${node.xhttpMode ?? ''}`
     case 'trojan':
-      return `${base}|${node.password}|${node.network}|${node.sni ?? ''}|${node.wsPath ?? node.httpUpgradePath ?? node.xhttpPath ?? node.h2Path ?? node.grpcServiceName ?? ''}|${node.xhttpMode ?? ''}`
+      return `${base}|${node.password}|${node.network}|${node.sni ?? ''}|${node.fingerprint ?? ''}|${node.wsPath ?? node.httpUpgradePath ?? node.xhttpPath ?? node.h2Path ?? node.grpcServiceName ?? ''}|${node.xhttpMode ?? ''}`
     case 'vmess':
-      return `${base}|${node.uuid}|${node.network}|${node.servername ?? ''}|${node.wsPath ?? node.httpUpgradePath ?? node.xhttpPath ?? node.h2Path ?? node.grpcServiceName ?? ''}|${node.xhttpMode ?? ''}`
+      return `${base}|${node.uuid}|${node.network}|${node.servername ?? ''}|${node.fingerprint ?? ''}|${node.wsPath ?? node.httpUpgradePath ?? node.xhttpPath ?? node.h2Path ?? node.grpcServiceName ?? ''}|${node.xhttpMode ?? ''}`
     case 'ss':
       return `${base}|${node.cipher}|${node.password}|${node.plugin ?? ''}`
     case 'hysteria2':
-      return `${base}|${node.password}|${node.sni ?? ''}|${node.obfs ?? ''}|${node.ports ?? ''}`
+      return `${base}|${node.password}|${node.sni ?? ''}|${node.fingerprint ?? ''}|${node.obfs ?? ''}|${node.ports ?? ''}`
     case 'tuic':
-      return `${base}|${node.uuid}|${node.password}|${node.sni ?? ''}`
+      return `${base}|${node.uuid}|${node.password}|${node.sni ?? ''}|${node.fingerprint ?? ''}`
     case 'anytls':
-      return `${base}|${node.password}|${node.sni ?? ''}`
+      return `${base}|${node.password}|${node.sni ?? ''}|${node.fingerprint ?? ''}`
     case 'wireguard':
       return `${base}|${node.publicKey}|${node.ip}`
     case 'socks5':
     case 'http':
-      return `${base}|${node.username ?? ''}|${node.password ?? ''}|${node.tls ? 'tls' : ''}`
+      return `${base}|${node.username ?? ''}|${node.password ?? ''}|${node.tls ? 'tls' : ''}|${node.fingerprint ?? ''}`
   }
 }
 

@@ -396,6 +396,116 @@ describe('Clash YAML renderer compatibility', () => {
       type: 'http',
       tls: true,
       sni: 'p.example.com',
+      'skip-cert-verify': false,
+    })
+  })
+
+  it('always emits skip-cert-verify, fingerprint, udp, hop-interval, WS early data, gRPC, and SS obfs translation for Clash YAML', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.nodes = [
+      {
+        id: 'hy1',
+        name: 'HY2 Full',
+        type: 'hysteria2',
+        server: 'hy.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        sni: 'hy.example.com',
+        fingerprint: 'AA:BB:CC:DD',
+        ports: '443,20000:30000',
+        hopInterval: 30,
+      },
+      {
+        id: 'hy2',
+        name: 'HY2 Insecure',
+        type: 'hysteria2',
+        server: 'hy2.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        skipCertVerify: true,
+      },
+      {
+        id: 'vws',
+        name: 'VLESS WS ED',
+        type: 'vless',
+        server: 'ws.example.com',
+        port: 443,
+        enabled: true,
+        uuid: 'u1',
+        network: 'ws',
+        tls: true,
+        flow: 'xtls-rprx-vision',
+        wsPath: '/ray?ed=2048&foo=1',
+        wsHost: 'ws.example.com',
+      },
+      {
+        id: 'tr-grpc',
+        name: 'Trojan Empty GRPC',
+        type: 'trojan',
+        server: 'g.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        network: 'grpc',
+      },
+      {
+        id: 'ss-obfs',
+        name: 'SS Obfs',
+        type: 'ss',
+        server: 'ss.example.com',
+        port: 443,
+        enabled: true,
+        cipher: 'aes-256-gcm',
+        password: 'pw',
+        plugin: 'obfs-local',
+        pluginOpts: 'obfs=http;obfs-host=bing.com',
+      },
+    ]
+
+    const parsed = parseYaml(renderClashYaml(config)) as {
+      proxies: Array<Record<string, unknown>>
+    }
+    const byName = new Map(parsed.proxies.map((p) => [p.name as string, p]))
+
+    expect(byName.get('HY2 Full')).toMatchObject({
+      type: 'hysteria2',
+      udp: true,
+      'skip-cert-verify': false,
+      fingerprint: 'AA:BB:CC:DD',
+      ports: '443,20000-30000',
+      'hop-interval': 30,
+    })
+    expect(byName.get('HY2 Insecure')).toMatchObject({
+      type: 'hysteria2',
+      udp: true,
+      'skip-cert-verify': true,
+    })
+
+    const vws = byName.get('VLESS WS ED')!
+    expect(vws.flow).toBeUndefined()
+    expect(vws.udp).toBe(true)
+    expect(vws['skip-cert-verify']).toBe(false)
+    expect(vws['ws-opts']).toMatchObject({
+      path: '/ray?foo=1',
+      headers: { Host: 'ws.example.com' },
+      'max-early-data': 2048,
+      'early-data-header-name': 'Sec-WebSocket-Protocol',
+    })
+
+    expect(byName.get('Trojan Empty GRPC')).toMatchObject({
+      type: 'trojan',
+      udp: true,
+      'skip-cert-verify': false,
+      'grpc-opts': { 'grpc-service-name': '' },
+    })
+
+    expect(byName.get('SS Obfs')).toMatchObject({
+      type: 'ss',
+      udp: true,
+      plugin: 'obfs',
+      'plugin-opts': { mode: 'http', host: 'bing.com' },
     })
   })
 })

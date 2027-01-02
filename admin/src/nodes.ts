@@ -97,6 +97,8 @@ const getNodeBadges = (node: ProxyNode): string[] => {
     if (node.tls) badges.push('TLS')
     if (node.username) badges.push('Auth')
   }
+  if ('fingerprint' in node && node.fingerprint) badges.push('Pin')
+  if ('skipCertVerify' in node && node.skipCertVerify === true) badges.push('跳过校验')
   return badges
 }
 
@@ -451,9 +453,11 @@ export function createNodesPage(): Page {
           for (const b of getNodeBadges(node)) {
             const chip = document.createElement('span')
             chip.className =
-              b === 'XHTTP' || b === 'Reality' || b === 'MLKEM768'
+              b === 'XHTTP' || b === 'Reality' || b === 'MLKEM768' || b === 'Pin'
                 ? 'meta-badge meta-badge--accent'
-                : 'meta-badge'
+                : b === '跳过校验'
+                  ? 'meta-badge meta-badge--warn'
+                  : 'meta-badge'
             chip.textContent = b
             titleLine.append(chip)
           }

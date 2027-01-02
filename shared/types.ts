@@ -64,6 +64,7 @@ export interface VlessNode extends BaseProxyNode {
   tls: boolean
   servername?: string
   skipCertVerify?: boolean
+  fingerprint?: string
   clientFingerprint?: string
   alpn?: string[]
   realityPublicKey?: string
@@ -98,6 +99,7 @@ export interface TrojanNode extends BaseProxyNode {
   network: TransportNetwork
   sni?: string
   skipCertVerify?: boolean
+  fingerprint?: string
   clientFingerprint?: string
   alpn?: string[]
   wsPath?: string
@@ -122,6 +124,7 @@ export interface VmessNode extends BaseProxyNode {
   tls: boolean
   servername?: string
   skipCertVerify?: boolean
+  fingerprint?: string
   clientFingerprint?: string
   alpn?: string[]
   wsPath?: string
@@ -142,12 +145,14 @@ export interface Hysteria2Node extends BaseProxyNode {
   password: string
   sni?: string
   skipCertVerify?: boolean
+  fingerprint?: string
   alpn?: string[]
   obfs?: string
   obfsPassword?: string
   up?: string
   down?: string
   ports?: string
+  hopInterval?: number
 }
 
 export interface TuicNode extends BaseProxyNode {
@@ -156,6 +161,7 @@ export interface TuicNode extends BaseProxyNode {
   password: string
   sni?: string
   skipCertVerify?: boolean
+  fingerprint?: string
   alpn?: string[]
   congestionController?: string
   udpRelayMode?: string
@@ -167,6 +173,7 @@ export interface AnytlsNode extends BaseProxyNode {
   password: string
   sni?: string
   skipCertVerify?: boolean
+  fingerprint?: string
   clientFingerprint?: string
   alpn?: string[]
   idleSessionCheckInterval?: number
@@ -192,6 +199,7 @@ export interface Socks5Node extends BaseProxyNode {
   tls?: boolean
   sni?: string
   skipCertVerify?: boolean
+  fingerprint?: string
 }
 
 export interface HttpProxyNode extends BaseProxyNode {
@@ -201,6 +209,7 @@ export interface HttpProxyNode extends BaseProxyNode {
   tls?: boolean
   sni?: string
   skipCertVerify?: boolean
+  fingerprint?: string
 }
 
 export type ProxyNode =

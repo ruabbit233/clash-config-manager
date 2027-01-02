@@ -263,6 +263,7 @@ const buildProtocolFields = (
     const tlsCheck = makeCheckbox(t.nodes.tlsLabel, vless?.tls ?? true)
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, vless?.skipCertVerify ?? false)
     const sni = makeInput(vless?.servername ?? '', 'example.com')
+    const certFp = makeInput(vless?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
     const fp = makeInput(
       vless?.clientFingerprint ?? 'chrome',
       'chrome / edge / firefox',
@@ -280,6 +281,7 @@ const buildProtocolFields = (
 
     const flowWrap = makeField(t.nodes.flowLabel, flow)
     const sniWrap = makeField(t.nodes.sniLabel, sni)
+    const certFpWrap = makeField(t.nodes.certFpLabel, certFp, true)
     const fpWrap = makeField(t.nodes.fpLabel, fp)
     const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
     const pkWrap = makeField(t.nodes.realityPkLabel, pk)
@@ -291,6 +293,7 @@ const buildProtocolFields = (
       const hasReality = Boolean(pk.value.trim())
       flowWrap.hidden = net !== 'tcp'
       sniWrap.hidden = !isTls
+      certFpWrap.hidden = !isTls || hasReality
       fpWrap.hidden = !isTls
       alpnWrap.hidden = !isTls
       skipCert.wrap.hidden = !isTls
@@ -322,6 +325,7 @@ const buildProtocolFields = (
       sniWrap,
       fpWrap,
       alpnWrap,
+      certFpWrap,
       pkWrap,
       sidWrap,
       supportPqCheck.wrap,
@@ -345,7 +349,8 @@ const buildProtocolFields = (
       if (enc && enc.toLowerCase() !== 'none') node.encryption = enc
       if (useTls) {
         if (sni.value.trim()) node.servername = sni.value.trim()
-        if (skipCert.input.checked) node.skipCertVerify = true
+        node.skipCertVerify = skipCert.input.checked
+        if (!hasReality && certFp.value.trim()) node.fingerprint = certFp.value.trim()
         if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
         const alpnList = parseAlpnInput(alpn.value)
         if (alpnList) node.alpn = alpnList
@@ -406,6 +411,7 @@ const buildProtocolFields = (
     const password = makeInput(trojan?.password ?? '', '密码')
     const transport = createTransportControls(trojan)
     const sni = makeInput(trojan?.sni ?? '', 'example.com')
+    const certFp = makeInput(trojan?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
     const fp = makeInput(trojan?.clientFingerprint ?? '', 'chrome', 'text', ids.fpList)
     const alpn = makeInput(trojan?.alpn?.join(',') ?? '', 'h2,http/1.1')
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, trojan?.skipCertVerify ?? false)
@@ -420,6 +426,7 @@ const buildProtocolFields = (
       makeField(t.nodes.sniLabel, sni),
       makeField(t.nodes.fpLabel, fp),
       makeField(t.nodes.alpnLabel, alpn),
+      makeField(t.nodes.certFpLabel, certFp, true),
       skipCert.wrap,
     )
 
@@ -434,7 +441,8 @@ const buildProtocolFields = (
         network: transport.network.value as TransportNetwork,
       }
       if (sni.value.trim()) node.sni = sni.value.trim()
-      if (skipCert.input.checked) node.skipCertVerify = true
+      node.skipCertVerify = skipCert.input.checked
+      if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
       if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
       const alpnList = parseAlpnInput(alpn.value)
       if (alpnList) node.alpn = alpnList
@@ -458,16 +466,19 @@ const buildProtocolFields = (
     const tlsCheck = makeCheckbox(t.nodes.tlsLabel, vmess?.tls ?? false)
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, vmess?.skipCertVerify ?? false)
     const sni = makeInput(vmess?.servername ?? '', 'example.com')
+    const certFp = makeInput(vmess?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
     const fp = makeInput(vmess?.clientFingerprint ?? '', 'chrome', 'text', ids.fpList)
     const alpn = makeInput(vmess?.alpn?.join(',') ?? '', 'h2,http/1.1')
 
     const sniWrap = makeField(t.nodes.sniLabel, sni)
+    const certFpWrap = makeField(t.nodes.certFpLabel, certFp, true)
     const fpWrap = makeField(t.nodes.fpLabel, fp)
     const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
 
     const syncVisibility = () => {
       const isTls = tlsCheck.input.checked
       sniWrap.hidden = !isTls
+      certFpWrap.hidden = !isTls
       fpWrap.hidden = !isTls
       alpnWrap.hidden = !isTls
       skipCert.wrap.hidden = !isTls
@@ -489,6 +500,7 @@ const buildProtocolFields = (
       sniWrap,
       fpWrap,
       alpnWrap,
+      certFpWrap,
     )
 
     return () => {
@@ -507,7 +519,8 @@ const buildProtocolFields = (
       }
       if (tlsCheck.input.checked) {
         if (sni.value.trim()) node.servername = sni.value.trim()
-        if (skipCert.input.checked) node.skipCertVerify = true
+        node.skipCertVerify = skipCert.input.checked
+        if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
         if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
         const alpnList = parseAlpnInput(alpn.value)
         if (alpnList) node.alpn = alpnList
@@ -522,10 +535,16 @@ const buildProtocolFields = (
     const hy2 = src as Hysteria2Node | undefined
     const password = makeInput(hy2?.password ?? '', '密码')
     const sni = makeInput(hy2?.sni ?? '', 'example.com')
+    const certFp = makeInput(hy2?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
     const alpn = makeInput(hy2?.alpn?.join(',') ?? '', 'h3')
     const obfs = makeInput(hy2?.obfs ?? '', 'salamander', 'text', ids.hy2ObfsList)
     const obfsPassword = makeInput(hy2?.obfsPassword ?? '', '可选')
     const ports = makeInput(hy2?.ports ?? '', '20000-40000')
+    const hopInterval = makeInput(
+      hy2?.hopInterval !== undefined ? String(hy2.hopInterval) : '',
+      '30',
+      'number',
+    )
     const up = makeInput(hy2?.up ?? '', '100 Mbps')
     const down = makeInput(hy2?.down ?? '', '100 Mbps')
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, hy2?.skipCertVerify ?? false)
@@ -545,11 +564,13 @@ const buildProtocolFields = (
       makeField(t.nodes.obfsLabel, obfs),
       obfsPwWrap,
       makeField(t.nodes.portsLabel, ports),
+      makeField(t.nodes.hopIntervalLabel, hopInterval),
       makeField(t.nodes.upLabel, up),
       makeField(t.nodes.downLabel, down),
       makeSectionTitle(t.nodes.sectionSecurity),
       makeField(t.nodes.sniLabel, sni),
       makeField(t.nodes.alpnLabel, alpn),
+      makeField(t.nodes.certFpLabel, certFp, true),
       skipCert.wrap,
     )
 
@@ -564,7 +585,8 @@ const buildProtocolFields = (
         password: password.value,
       }
       if (sni.value.trim()) node.sni = sni.value.trim()
-      if (skipCert.input.checked) node.skipCertVerify = true
+      node.skipCertVerify = skipCert.input.checked
+      if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
       const alpnList = parseAlpnInput(alpn.value)
       if (alpnList) node.alpn = alpnList
       const obfsVal = obfs.value.trim()
@@ -573,6 +595,8 @@ const buildProtocolFields = (
         if (obfsPassword.value.trim()) node.obfsPassword = obfsPassword.value.trim()
       }
       if (ports.value.trim()) node.ports = ports.value.trim()
+      const hop = Number.parseInt(hopInterval.value.trim(), 10)
+      if (Number.isInteger(hop) && hop > 0) node.hopInterval = hop
       if (up.value.trim()) node.up = up.value.trim()
       if (down.value.trim()) node.down = down.value.trim()
       return { ok: true, node }
@@ -584,6 +608,7 @@ const buildProtocolFields = (
     const uuid = makeInput(tuic?.uuid ?? '', '00000000-0000-0000-0000-000000000000')
     const password = makeInput(tuic?.password ?? '', '密码')
     const sni = makeInput(tuic?.sni ?? '', 'example.com')
+    const certFp = makeInput(tuic?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
     const alpn = makeInput(tuic?.alpn?.join(',') ?? '', 'h3')
     const cc = makeInput(
       tuic?.congestionController ?? 'bbr',
@@ -611,6 +636,7 @@ const buildProtocolFields = (
       makeSectionTitle(t.nodes.sectionSecurity),
       makeField(t.nodes.sniLabel, sni),
       makeField(t.nodes.alpnLabel, alpn),
+      makeField(t.nodes.certFpLabel, certFp, true),
       skipCert.wrap,
     )
 
@@ -626,7 +652,8 @@ const buildProtocolFields = (
         password: password.value,
       }
       if (sni.value.trim()) node.sni = sni.value.trim()
-      if (skipCert.input.checked) node.skipCertVerify = true
+      node.skipCertVerify = skipCert.input.checked
+      if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
       const alpnList = parseAlpnInput(alpn.value)
       if (alpnList) node.alpn = alpnList
       if (cc.value.trim()) node.congestionController = cc.value.trim()
@@ -640,6 +667,7 @@ const buildProtocolFields = (
     const anytls = src as AnytlsNode | undefined
     const password = makeInput(anytls?.password ?? '', '密码')
     const sni = makeInput(anytls?.sni ?? '', 'example.com')
+    const certFp = makeInput(anytls?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
     const fp = makeInput(anytls?.clientFingerprint ?? '', 'chrome', 'text', ids.fpList)
     const alpn = makeInput(anytls?.alpn?.join(',') ?? '', 'h2,http/1.1')
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, anytls?.skipCertVerify ?? false)
@@ -666,6 +694,7 @@ const buildProtocolFields = (
       makeField(t.nodes.sniLabel, sni),
       makeField(t.nodes.fpLabel, fp),
       makeField(t.nodes.alpnLabel, alpn),
+      makeField(t.nodes.certFpLabel, certFp, true),
       skipCert.wrap,
       makeSectionTitle(t.nodes.sectionTransport),
       makeField(t.nodes.anytlsIdleCheckLabel, idleCheck),
@@ -683,7 +712,8 @@ const buildProtocolFields = (
         password: password.value,
       }
       if (sni.value.trim()) node.sni = sni.value.trim()
-      if (skipCert.input.checked) node.skipCertVerify = true
+      node.skipCertVerify = skipCert.input.checked
+      if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
       if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
       const alpnList = parseAlpnInput(alpn.value)
       if (alpnList) node.alpn = alpnList
@@ -762,12 +792,15 @@ const buildProtocolFields = (
   const password = makeInput(proxy?.password ?? '', '留空表示无认证')
   const tlsCheck = makeCheckbox(t.nodes.tlsLabel, proxy?.tls ?? false)
   const sni = makeInput(proxy?.sni ?? '', 'example.com')
+  const certFp = makeInput(proxy?.fingerprint ?? '', 'AA:BB:CC:... 或 SHA256')
   const skipCert = makeCheckbox(t.nodes.skipCertLabel, proxy?.skipCertVerify ?? false)
 
   const sniWrap = makeField(t.nodes.sniLabel, sni)
+  const certFpWrap = makeField(t.nodes.certFpLabel, certFp, true)
   const syncVisibility = () => {
     const isTls = tlsCheck.input.checked
     sniWrap.hidden = !isTls || !isHttp
+    certFpWrap.hidden = !isTls
     skipCert.wrap.hidden = !isTls
   }
   tlsCheck.input.addEventListener('change', syncVisibility)
@@ -781,6 +814,7 @@ const buildProtocolFields = (
     tlsCheck.wrap,
     skipCert.wrap,
     sniWrap,
+    certFpWrap,
   )
 
   return () => {
@@ -800,7 +834,8 @@ const buildProtocolFields = (
       if (tlsCheck.input.checked) {
         node.tls = true
         if (sni.value.trim()) node.sni = sni.value.trim()
-        if (skipCert.input.checked) node.skipCertVerify = true
+        node.skipCertVerify = skipCert.input.checked
+        if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
       }
       return { ok: true, node }
     }
@@ -812,7 +847,8 @@ const buildProtocolFields = (
     if (password.value) node.password = password.value
     if (tlsCheck.input.checked) {
       node.tls = true
-      if (skipCert.input.checked) node.skipCertVerify = true
+      node.skipCertVerify = skipCert.input.checked
+      if (certFp.value.trim()) node.fingerprint = certFp.value.trim()
     }
     return { ok: true, node }
   }

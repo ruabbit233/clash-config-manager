@@ -415,4 +415,89 @@ describe('sing-box 1.13+ renderer', () => {
     const selector = doc.outbounds.find((o) => o.type === 'selector') as { outbounds: string[] }
     expect(selector.outbounds).toContain('WG Endpoint')
   })
+
+  it('fixes hysteria2 server_ports conflict, fingerprint insecure fallback, WS ed, gRPC, and SS obfs for sing-box 1.13', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.nodes = [
+      {
+        id: 'hy1',
+        name: 'HY2 Hop',
+        type: 'hysteria2',
+        server: 'hy.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        sni: 'hy.example.com',
+        fingerprint: 'AA:BB:CC',
+        ports: '443,20000-30000',
+        hopInterval: 30,
+      },
+      {
+        id: 'vws',
+        name: 'VLESS WS ED',
+        type: 'vless',
+        server: 'ws.example.com',
+        port: 443,
+        enabled: true,
+        uuid: 'u1',
+        network: 'ws',
+        tls: true,
+        flow: 'xtls-rprx-vision',
+        packetEncoding: 'invalid-mode',
+        wsPath: '/?ed=2048',
+      },
+      {
+        id: 'tr-grpc',
+        name: 'Trojan Empty GRPC',
+        type: 'trojan',
+        server: 'g.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        network: 'grpc',
+      },
+      {
+        id: 'ss-obfs',
+        name: 'SS Obfs',
+        type: 'ss',
+        server: 'ss.example.com',
+        port: 443,
+        enabled: true,
+        cipher: 'aes-256-gcm',
+        password: 'pw',
+        plugin: 'obfs',
+        pluginOpts: 'mode=http;host=bing.com',
+      },
+    ]
+
+    const doc = JSON.parse(renderSingboxJson(config)) as {
+      outbounds: Array<Record<string, unknown>>
+    }
+    const byTag = new Map(doc.outbounds.map((o) => [o.tag as string, o]))
+
+    const hy2 = byTag.get('HY2 Hop')!
+    expect('server_port' in hy2).toBe(false)
+    expect(hy2.server_ports).toEqual(['443:443', '20000:30000'])
+    expect(hy2.hop_interval).toBe('30s')
+    expect((hy2.tls as Record<string, unknown>).insecure).toBe(true)
+    expect('certificate_sha256' in (hy2.tls as Record<string, unknown>)).toBe(false)
+
+    const vws = byTag.get('VLESS WS ED')!
+    expect('flow' in vws).toBe(false)
+    expect('packet_encoding' in vws).toBe(false)
+    expect(vws.transport).toEqual({
+      type: 'ws',
+      path: '/',
+      max_early_data: 2048,
+      early_data_header_name: 'Sec-WebSocket-Protocol',
+    })
+
+    expect(byTag.get('Trojan Empty GRPC')?.transport).toEqual({ type: 'grpc' })
+
+    expect(byTag.get('SS Obfs')).toMatchObject({
+      type: 'shadowsocks',
+      plugin: 'obfs-local',
+      plugin_opts: 'obfs=http;obfs-host=bing.com',
+    })
+  })
 })

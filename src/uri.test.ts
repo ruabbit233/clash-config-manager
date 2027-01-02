@@ -408,6 +408,51 @@ describe('proxy URI codec', () => {
     expect(getNodeDuplicateKey(a1)).not.toBe(getNodeDuplicateKey(b1))
   })
 
+  it('parses Hysteria2 pinSHA256, multi-port authority, hop interval, and case-insensitive aliases', () => {
+    const hy2 = parseProxyUri(
+      'hy2://secret@hy.example.com:20000-30000/?sni=hy.example.com&allowinsecure=1&pinsha256=AA:BB:CC&mporthopint=30#HY2-Pin',
+    )
+    expect(hy2).toMatchObject({
+      type: 'hysteria2',
+      name: 'HY2-Pin',
+      server: 'hy.example.com',
+      port: 20000,
+      ports: '20000-30000',
+      hopInterval: 30,
+      sni: 'hy.example.com',
+      skipCertVerify: true,
+      fingerprint: 'AA:BB:CC',
+    })
+    if (hy2) {
+      const serialized = serializeProxyUri(hy2)
+      expect(serialized).toContain('pinSHA256=AA%3ABB%3ACC')
+      expect(serialized).toContain('mportHopInt=30')
+      expect(parseProxyUri(serialized)).toMatchObject({
+        type: 'hysteria2',
+        skipCertVerify: true,
+        fingerprint: 'AA:BB:CC',
+        ports: '20000-30000',
+        hopInterval: 30,
+      })
+    }
+
+    const hy2False = parseProxyUri('hy2://secret@hy.example.com:443?insecure=0#HY2-Safe')
+    expect(hy2False).toMatchObject({ type: 'hysteria2', skipCertVerify: false })
+
+    const tuic = parseProxyUri(
+      'tuic://33333333-3333-3333-3333-333333333333:pw@t.example.com:443?insecure=1&pinSHA256=DD:EE#TUIC-Pin',
+    )
+    expect(tuic).toMatchObject({
+      type: 'tuic',
+      skipCertVerify: true,
+      fingerprint: 'DD:EE',
+    })
+
+    const a1 = parseProxyUri('hy2://pw@1.2.3.4:443?pinSHA256=11:22#A1')!
+    const a2 = parseProxyUri('hy2://pw@1.2.3.4:443?pinSHA256=33:44#A2')!
+    expect(getNodeDuplicateKey(a1)).not.toBe(getNodeDuplicateKey(a2))
+  })
+
   it('rejects non-URI input cleanly', () => {
     const result = importNodesFromText('proxies:\n  - name: NotSupported\n    type: vless\n')
     expect(result.nodes).toEqual([])

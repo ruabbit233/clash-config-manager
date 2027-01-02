@@ -12,6 +12,27 @@ const AUTO_GROUP_NAME = '自动选择'
 const FALLBACK_GROUP_NAME = '故障转移'
 const TEST_URL = 'http://www.gstatic.com/generate_204'
 
+const extractWsEarlyData = (rawPath?: string): { path?: string; maxEarlyData?: number } => {
+  if (!rawPath) return {}
+  const match = /^([^?]*)\?(.*)$/.exec(rawPath)
+  if (!match) return { path: rawPath }
+  const basePath = match[1] || '/'
+  const queryParts = match[2].split('&').filter((part) => part.length > 0)
+  let maxEarlyData: number | undefined
+  const kept: string[] = []
+  for (const part of queryParts) {
+    const edMatch = /^ed=(\d+)$/i.exec(part)
+    if (edMatch) {
+      const parsed = Number.parseInt(edMatch[1], 10)
+      if (Number.isInteger(parsed) && parsed > 0) maxEarlyData = parsed
+      continue
+    }
+    kept.push(part)
+  }
+  const path = kept.length > 0 ? `${basePath}?${kept.join('&')}` : basePath
+  return { path, ...(maxEarlyData !== undefined ? { maxEarlyData } : {}) }
+}
+
 const applyClashTransport = (
   out: Record<string, unknown>,
   node: VlessNode | TrojanNode | VmessNode,
@@ -27,13 +48,18 @@ const applyClashTransport = (
 
   out.network = node.network
 
-  if (node.network === 'ws' && (node.wsPath || node.wsHost)) {
+  if (node.network === 'ws') {
     const wsOpts: Record<string, unknown> = {}
-    if (node.wsPath) wsOpts.path = node.wsPath
+    const { path, maxEarlyData } = extractWsEarlyData(node.wsPath)
+    if (path) wsOpts.path = path
     if (node.wsHost) wsOpts.headers = { Host: node.wsHost }
-    out['ws-opts'] = wsOpts
-  } else if (node.network === 'grpc' && node.grpcServiceName) {
-    out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName }
+    if (maxEarlyData !== undefined) {
+      wsOpts['max-early-data'] = maxEarlyData
+      wsOpts['early-data-header-name'] = 'Sec-WebSocket-Protocol'
+    }
+    if (Object.keys(wsOpts).length > 0) out['ws-opts'] = wsOpts
+  } else if (node.network === 'grpc') {
+    out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName ?? '' }
   } else if (node.network === 'xhttp') {
     const xhttpOpts: Record<string, unknown> = {}
     if (node.xhttpPath) xhttpOpts.path = node.xhttpPath
@@ -68,6 +94,45 @@ const applyClashTransport = (
   }
 }
 
+const translateClashSsPlugin = (
+  plugin: string,
+  pluginOpts?: string,
+): { plugin: string; opts?: Record<string, string | boolean> } => {
+  const lower = plugin.trim().toLowerCase()
+  const isObfs = lower === 'obfs' || lower === 'obfs-local' || lower === 'simple-obfs'
+  const isV2rayPlugin = lower === 'v2ray-plugin'
+  const outPlugin = isObfs ? 'obfs' : plugin.trim()
+
+  if (!pluginOpts) return { plugin: outPlugin }
+
+  const opts: Record<string, string | boolean> = {}
+  for (const segment of pluginOpts.split(';')) {
+    const trimmed = segment.trim()
+    if (!trimmed) continue
+    const eq = trimmed.indexOf('=')
+    if (eq > 0) {
+      const rawKey = trimmed.slice(0, eq).trim()
+      const rawVal = trimmed.slice(eq + 1).trim()
+      const keyLower = rawKey.toLowerCase()
+      if (isObfs) {
+        if (keyLower === 'obfs' || keyLower === 'mode') opts.mode = rawVal
+        else if (keyLower === 'obfs-host' || keyLower === 'host') opts.host = rawVal
+        else opts[rawKey] = rawVal
+      } else if (isV2rayPlugin && (keyLower === 'tls' || keyLower === 'mux')) {
+        const valLower = rawVal.toLowerCase()
+        if (valLower === 'true' || valLower === '1') opts[keyLower] = true
+        else if (valLower === 'false' || valLower === '0') opts[keyLower] = false
+        else opts[keyLower] = rawVal
+      } else {
+        opts[rawKey] = rawVal
+      }
+    } else {
+      opts[trimmed] = true
+    }
+  }
+  return Object.keys(opts).length > 0 ? { plugin: outPlugin, opts } : { plugin: outPlugin }
+}
+
 const serializeClashProxy = (
   name: string,
   node: ProxyNode,
@@ -79,15 +144,21 @@ const serializeClashProxy = (
     server: node.server,
     port: node.port,
   }
-  if (node.udp !== undefined) out.udp = node.udp
+  if (node.type !== 'http') {
+    out.udp = node.udp ?? true
+  }
 
   switch (node.type) {
     case 'vless': {
+      const useTls = node.tls || Boolean(node.realityPublicKey)
       out.uuid = node.uuid
-      out.tls = node.tls || Boolean(node.realityPublicKey)
-      if (node.flow) out.flow = node.flow
+      out.tls = useTls
+      if (node.network === 'tcp' && node.flow) out.flow = node.flow
       if (node.servername) out.servername = node.servername
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      if (useTls) {
+        out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+        if (node.fingerprint) out.fingerprint = node.fingerprint
+      }
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
       if (node.encryption && node.encryption.toLowerCase() !== 'none') {
@@ -113,21 +184,9 @@ const serializeClashProxy = (
       out.cipher = node.cipher
       out.password = node.password
       if (node.plugin) {
-        out.plugin = node.plugin
-        if (node.pluginOpts) {
-          const opts: Record<string, string | boolean> = {}
-          for (const segment of node.pluginOpts.split(';')) {
-            const trimmed = segment.trim()
-            if (!trimmed) continue
-            const eq = trimmed.indexOf('=')
-            if (eq > 0) {
-              opts[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim()
-            } else {
-              opts[trimmed] = true
-            }
-          }
-          if (Object.keys(opts).length > 0) out['plugin-opts'] = opts
-        }
+        const translated = translateClashSsPlugin(node.plugin, node.pluginOpts)
+        out.plugin = translated.plugin
+        if (translated.opts) out['plugin-opts'] = translated.opts
       }
       return out
     }
@@ -135,7 +194,8 @@ const serializeClashProxy = (
     case 'trojan': {
       out.password = node.password
       if (node.sni) out.sni = node.sni
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+      if (node.fingerprint) out.fingerprint = node.fingerprint
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
       applyClashTransport(out, node)
@@ -148,7 +208,10 @@ const serializeClashProxy = (
       out.cipher = node.cipher
       out.tls = node.tls
       if (node.servername) out.servername = node.servername
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      if (node.tls) {
+        out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+        if (node.fingerprint) out.fingerprint = node.fingerprint
+      }
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
       applyClashTransport(out, node)
@@ -158,13 +221,15 @@ const serializeClashProxy = (
     case 'hysteria2': {
       out.password = node.password
       if (node.sni) out.sni = node.sni
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+      if (node.fingerprint) out.fingerprint = node.fingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
       if (node.obfs) out.obfs = node.obfs
       if (node.obfsPassword) out['obfs-password'] = node.obfsPassword
       if (node.up) out.up = node.up
       if (node.down) out.down = node.down
-      if (node.ports) out.ports = node.ports
+      if (node.ports) out.ports = node.ports.replace(/:/g, '-')
+      if (node.hopInterval !== undefined) out['hop-interval'] = node.hopInterval
       return out
     }
 
@@ -172,7 +237,8 @@ const serializeClashProxy = (
       out.uuid = node.uuid
       out.password = node.password
       if (node.sni) out.sni = node.sni
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+      if (node.fingerprint) out.fingerprint = node.fingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
       if (node.congestionController) out['congestion-controller'] = node.congestionController
       if (node.udpRelayMode) out['udp-relay-mode'] = node.udpRelayMode
@@ -183,7 +249,8 @@ const serializeClashProxy = (
     case 'anytls': {
       out.password = node.password
       if (node.sni) out.sni = node.sni
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+      if (node.fingerprint) out.fingerprint = node.fingerprint
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
       if (node.idleSessionCheckInterval !== undefined) {
@@ -211,17 +278,23 @@ const serializeClashProxy = (
     case 'socks5': {
       if (node.username) out.username = node.username
       if (node.password) out.password = node.password
-      if (node.tls) out.tls = true
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      if (node.tls) {
+        out.tls = true
+        out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+        if (node.fingerprint) out.fingerprint = node.fingerprint
+      }
       return out
     }
 
     case 'http': {
       if (node.username) out.username = node.username
       if (node.password) out.password = node.password
-      if (node.tls) out.tls = true
-      if (node.sni) out.sni = node.sni
-      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      if (node.tls) {
+        out.tls = true
+        if (node.sni) out.sni = node.sni
+        out['skip-cert-verify'] = Boolean(node.skipCertVerify)
+        if (node.fingerprint) out.fingerprint = node.fingerprint
+      }
       return out
     }
   }

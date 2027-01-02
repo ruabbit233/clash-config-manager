@@ -38,9 +38,66 @@ const parseServerPorts = (raw?: string): string[] | undefined => {
   if (!raw) return undefined
   const items = raw
     .split(',')
-    .map((segment) => segment.trim().replace(/-/g, ':'))
+    .map((segment) => {
+      const normalized = segment.trim().replace(/-/g, ':')
+      if (!normalized) return ''
+      return /^\d+$/.test(normalized) ? `${normalized}:${normalized}` : normalized
+    })
     .filter((segment) => segment.length > 0)
   return items.length > 0 ? items : undefined
+}
+
+const extractWsEarlyData = (rawPath?: string): { path?: string; maxEarlyData?: number } => {
+  if (!rawPath) return {}
+  const match = /^([^?]*)\?(.*)$/.exec(rawPath)
+  if (!match) return { path: rawPath }
+  const basePath = match[1] || '/'
+  const queryParts = match[2].split('&').filter((part) => part.length > 0)
+  let maxEarlyData: number | undefined
+  const kept: string[] = []
+  for (const part of queryParts) {
+    const edMatch = /^ed=(\d+)$/i.exec(part)
+    if (edMatch) {
+      const parsed = Number.parseInt(edMatch[1], 10)
+      if (Number.isInteger(parsed) && parsed > 0) maxEarlyData = parsed
+      continue
+    }
+    kept.push(part)
+  }
+  const path = kept.length > 0 ? `${basePath}?${kept.join('&')}` : basePath
+  return { path, ...(maxEarlyData !== undefined ? { maxEarlyData } : {}) }
+}
+
+const translateSingboxSsPlugin = (
+  plugin: string,
+  pluginOpts?: string,
+): { plugin: string; pluginOpts?: string } => {
+  const lower = plugin.trim().toLowerCase()
+  const isObfs = lower === 'obfs' || lower === 'obfs-local' || lower === 'simple-obfs'
+  const outPlugin = isObfs ? 'obfs-local' : plugin.trim()
+  if (!pluginOpts) return { plugin: outPlugin }
+
+  if (!isObfs) return { plugin: outPlugin, pluginOpts }
+
+  const mapped: string[] = []
+  for (const segment of pluginOpts.split(';')) {
+    const trimmed = segment.trim()
+    if (!trimmed) continue
+    const eq = trimmed.indexOf('=')
+    if (eq > 0) {
+      const rawKey = trimmed.slice(0, eq).trim()
+      const rawVal = trimmed.slice(eq + 1).trim()
+      const keyLower = rawKey.toLowerCase()
+      if (keyLower === 'mode' || keyLower === 'obfs') mapped.push(`obfs=${rawVal}`)
+      else if (keyLower === 'host' || keyLower === 'obfs-host') mapped.push(`obfs-host=${rawVal}`)
+      else mapped.push(`${rawKey}=${rawVal}`)
+    } else {
+      mapped.push(trimmed)
+    }
+  }
+  return mapped.length > 0
+    ? { plugin: outPlugin, pluginOpts: mapped.join(';') }
+    : { plugin: outPlugin }
 }
 
 const mapUtlsFingerprint = (raw?: string): string | undefined => {
@@ -83,13 +140,20 @@ const buildTransportBlock = (node: ProxyNode): Record<string, unknown> | undefin
 
   if (node.network === 'ws') {
     const transport: Record<string, unknown> = { type: 'ws' }
-    if (node.wsPath) transport.path = node.wsPath
+    const { path, maxEarlyData } = extractWsEarlyData(node.wsPath)
+    if (path) transport.path = path
     if (node.wsHost) transport.headers = { Host: node.wsHost }
+    if (maxEarlyData !== undefined) {
+      transport.max_early_data = maxEarlyData
+      transport.early_data_header_name = 'Sec-WebSocket-Protocol'
+    }
     return transport
   }
 
-  if (node.network === 'grpc' && node.grpcServiceName) {
-    return { type: 'grpc', service_name: node.grpcServiceName }
+  if (node.network === 'grpc') {
+    const transport: Record<string, unknown> = { type: 'grpc' }
+    if (node.grpcServiceName) transport.service_name = node.grpcServiceName
+    return transport
   }
 
   if (node.network === 'httpupgrade') {
@@ -159,13 +223,18 @@ const serializeSingboxOutbound = (
         server_port: node.port,
         uuid: node.uuid,
       }
-      if (node.flow) out.flow = node.flow
-      if (node.packetEncoding) out.packet_encoding = node.packetEncoding
+      if (node.network === 'tcp' && node.flow) out.flow = node.flow
+      if (node.packetEncoding) {
+        const peLower = node.packetEncoding.trim().toLowerCase()
+        if (peLower === 'xudp' || peLower === 'packetaddr') {
+          out.packet_encoding = peLower
+        }
+      }
       if (node.tls || node.realityPublicKey) {
         out.tls = buildTlsBlock({
           enabled: true,
           serverName: node.servername,
-          insecure: node.skipCertVerify,
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
           alpn: node.alpn,
           fingerprint: node.clientFingerprint ?? (node.realityPublicKey ? 'chrome' : undefined),
           realityPublicKey: node.realityPublicKey,
@@ -187,8 +256,11 @@ const serializeSingboxOutbound = (
         password: node.password,
       }
       if (node.udp === false) out.network = 'tcp'
-      if (node.plugin) out.plugin = node.plugin
-      if (node.pluginOpts) out.plugin_opts = node.pluginOpts
+      if (node.plugin) {
+        const translated = translateSingboxSsPlugin(node.plugin, node.pluginOpts)
+        out.plugin = translated.plugin
+        if (translated.pluginOpts) out.plugin_opts = translated.pluginOpts
+      }
       return out
     }
 
@@ -202,7 +274,7 @@ const serializeSingboxOutbound = (
         tls: buildTlsBlock({
           enabled: true,
           serverName: node.sni,
-          insecure: node.skipCertVerify,
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
           alpn: node.alpn,
           fingerprint: node.clientFingerprint,
         }),
@@ -226,7 +298,7 @@ const serializeSingboxOutbound = (
         out.tls = buildTlsBlock({
           enabled: true,
           serverName: node.servername,
-          insecure: node.skipCertVerify,
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
           alpn: node.alpn,
           fingerprint: node.clientFingerprint,
         })
@@ -237,25 +309,29 @@ const serializeSingboxOutbound = (
     }
 
     case 'hysteria2': {
+      const serverPorts = parseServerPorts(node.ports)
       const out: Record<string, unknown> = {
         type: 'hysteria2',
         tag,
         server: node.server,
-        server_port: node.port,
+        ...(serverPorts ? { server_ports: serverPorts } : { server_port: node.port }),
         password: node.password,
         tls: buildTlsBlock({
           enabled: true,
           serverName: node.sni,
-          insecure: node.skipCertVerify,
+          // sing-box 1.13 does not support certificate_sha256 (added in 1.15-alpha),
+          // so pinSHA256 self-signed nodes fall back to insecure=true for compatibility.
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
           alpn: node.alpn,
         }),
+      }
+      if (serverPorts && node.hopInterval !== undefined) {
+        out.hop_interval = `${node.hopInterval}s`
       }
       const upMbps = parseBandwidthMbps(node.up)
       const downMbps = parseBandwidthMbps(node.down)
       if (upMbps) out.up_mbps = upMbps
       if (downMbps) out.down_mbps = downMbps
-      const serverPorts = parseServerPorts(node.ports)
-      if (serverPorts) out.server_ports = serverPorts
       if (node.obfs && node.obfs !== 'none') {
         out.obfs = {
           type: node.obfs,
@@ -276,7 +352,7 @@ const serializeSingboxOutbound = (
         tls: buildTlsBlock({
           enabled: true,
           serverName: node.sni,
-          insecure: node.skipCertVerify,
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
           alpn: node.alpn,
         }),
       }
@@ -296,7 +372,7 @@ const serializeSingboxOutbound = (
         tls: buildTlsBlock({
           enabled: true,
           serverName: node.sni,
-          insecure: node.skipCertVerify,
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
           alpn: node.alpn,
           fingerprint: node.clientFingerprint,
         }),
@@ -340,7 +416,7 @@ const serializeSingboxOutbound = (
         out.tls = buildTlsBlock({
           enabled: true,
           serverName: node.sni,
-          insecure: node.skipCertVerify,
+          insecure: Boolean(node.skipCertVerify || node.fingerprint),
         })
       }
       return out

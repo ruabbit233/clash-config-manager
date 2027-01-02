@@ -497,6 +497,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const servername = asOptionalString(item.servername)
       if (servername) node.servername = servername
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       const fp = asOptionalString(item.clientFingerprint)
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
@@ -569,6 +571,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const sni = asOptionalString(item.sni)
       if (sni) node.sni = sni
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       const fp = asOptionalString(item.clientFingerprint)
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
@@ -604,6 +608,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const servername = asOptionalString(item.servername)
       if (servername) node.servername = servername
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       const fp = asOptionalString(item.clientFingerprint)
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
@@ -632,6 +638,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const sni = asOptionalString(item.sni)
       if (sni) node.sni = sni
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       const alpn = asOptionalStringArray(item.alpn)
       if (alpn) node.alpn = alpn
       const obfs = asOptionalString(item.obfs)
@@ -644,6 +652,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (down) node.down = down
       const ports = asOptionalString(item.ports)
       if (ports) node.ports = ports
+      const hopInterval = asPositiveInt(item.hopInterval)
+      if (hopInterval !== undefined) node.hopInterval = hopInterval
       return node
     }
 
@@ -667,6 +677,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const sni = asOptionalString(item.sni)
       if (sni) node.sni = sni
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       const alpn = asOptionalStringArray(item.alpn)
       if (alpn) node.alpn = alpn
       const cc = asOptionalString(item.congestionController)
@@ -697,6 +709,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const sni = asOptionalString(item.sni)
       if (sni) node.sni = sni
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       const fp = asOptionalString(item.clientFingerprint)
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
@@ -774,6 +788,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const sni = asOptionalString(item.sni)
       if (sni) node.sni = sni
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       return node
     }
 
@@ -796,6 +812,8 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const sni = asOptionalString(item.sni)
       if (sni) node.sni = sni
       if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const certFp = asOptionalString(item.fingerprint)
+      if (certFp) node.fingerprint = certFp
       return node
     }
   }
