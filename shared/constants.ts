@@ -84,9 +84,22 @@ export const VALID_PROTOCOLS: readonly ProxyProtocol[] = [
   'vmess',
   'hysteria2',
   'tuic',
+  'anytls',
+  'wireguard',
+  'socks5',
+  'http',
 ]
 
-export const VALID_NETWORKS: readonly TransportNetwork[] = ['tcp', 'ws', 'grpc', 'httpupgrade']
+export const VALID_NETWORKS: readonly TransportNetwork[] = [
+  'tcp',
+  'ws',
+  'grpc',
+  'httpupgrade',
+  'xhttp',
+  'h2',
+]
+
+export const XHTTP_MODES = ['auto', 'packet-up', 'stream-up', 'stream-one'] as const
 
 export const VALID_RULE_SCOPES: readonly RuleScope[] = ['all', 'clash', 'singbox']
 

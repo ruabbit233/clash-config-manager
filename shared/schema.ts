@@ -10,11 +10,13 @@ import {
   VALID_RULE_TYPES,
 } from './constants'
 import type {
+  AnytlsNode,
   BasicProxySettings,
   CustomRule,
   CustomRuleType,
   DnsPolicyEntry,
   DnsSettings,
+  HttpProxyNode,
   Hysteria2Node,
   ProxyNode,
   ProxyProtocol,
@@ -26,12 +28,14 @@ import type {
   SingboxDnsStrategy,
   SingboxRuleSetMode,
   SingboxSettings,
+  Socks5Node,
   SubscriptionConfig,
   TransportNetwork,
   TrojanNode,
   TuicNode,
   VlessNode,
   VmessNode,
+  WireguardNode,
 } from './types'
 
 export * from './constants'
@@ -379,6 +383,24 @@ const normalizeNetwork = (value: unknown): TransportNetwork =>
     ? (value as TransportNetwork)
     : 'tcp'
 
+const asPositiveInt = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
+
+const asNonNegativeInt = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
+
+const asReservedBytes = (value: unknown): number[] | undefined => {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  const nums: number[] = []
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item < 0 || item > 255) {
+      return undefined
+    }
+    nums.push(item)
+  }
+  return nums
+}
+
 const copyOptionalTransport = (
   target: {
     wsPath?: string
@@ -386,9 +408,14 @@ const copyOptionalTransport = (
     grpcServiceName?: string
     httpUpgradePath?: string
     httpUpgradeHost?: string
+    xhttpPath?: string
+    xhttpHost?: string
+    xhttpMode?: string
+    xhttpExtra?: string
+    h2Path?: string
+    h2Host?: string
   },
   raw: Record<string, unknown>,
-  includeHttpUpgrade: boolean,
 ) => {
   const wsPath = asOptionalString(raw.wsPath)
   if (wsPath) target.wsPath = wsPath
@@ -396,12 +423,22 @@ const copyOptionalTransport = (
   if (wsHost) target.wsHost = wsHost
   const grpcServiceName = asOptionalString(raw.grpcServiceName)
   if (grpcServiceName) target.grpcServiceName = grpcServiceName
-  if (includeHttpUpgrade) {
-    const huPath = asOptionalString(raw.httpUpgradePath)
-    if (huPath) target.httpUpgradePath = huPath
-    const huHost = asOptionalString(raw.httpUpgradeHost)
-    if (huHost) target.httpUpgradeHost = huHost
-  }
+  const huPath = asOptionalString(raw.httpUpgradePath)
+  if (huPath) target.httpUpgradePath = huPath
+  const huHost = asOptionalString(raw.httpUpgradeHost)
+  if (huHost) target.httpUpgradeHost = huHost
+  const xhttpPath = asOptionalString(raw.xhttpPath)
+  if (xhttpPath) target.xhttpPath = xhttpPath
+  const xhttpHost = asOptionalString(raw.xhttpHost)
+  if (xhttpHost) target.xhttpHost = xhttpHost
+  const xhttpMode = asOptionalString(raw.xhttpMode)
+  if (xhttpMode) target.xhttpMode = xhttpMode
+  const xhttpExtra = asOptionalString(raw.xhttpExtra)
+  if (xhttpExtra) target.xhttpExtra = xhttpExtra
+  const h2Path = asOptionalString(raw.h2Path)
+  if (h2Path) target.h2Path = h2Path
+  const h2Host = asOptionalString(raw.h2Host)
+  if (h2Host) target.h2Host = h2Host
 }
 
 const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode | null => {
@@ -475,7 +512,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (encryption && encryption.toLowerCase() !== 'none') {
         node.encryption = encryption
       }
-      copyOptionalTransport(node, item, true)
+      copyOptionalTransport(node, item)
       const pe = asOptionalString(item.packetEncoding)
       if (pe) node.packetEncoding = pe
       return node
@@ -518,7 +555,6 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         errors.push(`${prefix}.password is required for trojan`)
         return null
       }
-      const rawNet = normalizeNetwork(item.network)
       const node: TrojanNode = {
         id,
         name,
@@ -527,7 +563,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
         port: item.port,
         enabled,
         password,
-        network: rawNet === 'httpupgrade' ? 'tcp' : rawNet,
+        network: normalizeNetwork(item.network),
       }
       if (udp !== undefined) node.udp = udp
       const sni = asOptionalString(item.sni)
@@ -537,7 +573,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
       if (alpn) node.alpn = alpn
-      copyOptionalTransport(node, item, false)
+      copyOptionalTransport(node, item)
       return node
     }
 
@@ -572,7 +608,7 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       if (fp) node.clientFingerprint = fp
       const alpn = asOptionalStringArray(item.alpn)
       if (alpn) node.alpn = alpn
-      copyOptionalTransport(node, item, true)
+      copyOptionalTransport(node, item)
       return node
     }
 
@@ -638,6 +674,128 @@ const validateNode = (item: unknown, idx: number, errors: string[]): ProxyNode |
       const mode = asOptionalString(item.udpRelayMode)
       if (mode) node.udpRelayMode = mode
       if (typeof item.reduceRtt === 'boolean') node.reduceRtt = item.reduceRtt
+      return node
+    }
+
+    case 'anytls': {
+      const password =
+        typeof item.password === 'string' && item.password.length > 0 ? item.password : undefined
+      if (!password) {
+        errors.push(`${prefix}.password is required for anytls`)
+        return null
+      }
+      const node: AnytlsNode = {
+        id,
+        name,
+        type: 'anytls',
+        server,
+        port: item.port,
+        enabled,
+        password,
+      }
+      if (udp !== undefined) node.udp = udp
+      const sni = asOptionalString(item.sni)
+      if (sni) node.sni = sni
+      if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      const fp = asOptionalString(item.clientFingerprint)
+      if (fp) node.clientFingerprint = fp
+      const alpn = asOptionalStringArray(item.alpn)
+      if (alpn) node.alpn = alpn
+      const idleCheck = asPositiveInt(item.idleSessionCheckInterval)
+      if (idleCheck !== undefined) node.idleSessionCheckInterval = idleCheck
+      const idleTimeout = asPositiveInt(item.idleSessionTimeout)
+      if (idleTimeout !== undefined) node.idleSessionTimeout = idleTimeout
+      const minIdle = asNonNegativeInt(item.minIdleSession)
+      if (minIdle !== undefined) node.minIdleSession = minIdle
+      return node
+    }
+
+    case 'wireguard': {
+      const privateKey = asOptionalString(item.privateKey)
+      const publicKey = asOptionalString(item.publicKey)
+      const ip = asOptionalString(item.ip)
+      if (!privateKey) {
+        errors.push(`${prefix}.privateKey is required for wireguard`)
+        return null
+      }
+      if (!publicKey) {
+        errors.push(`${prefix}.publicKey is required for wireguard`)
+        return null
+      }
+      if (!ip) {
+        errors.push(`${prefix}.ip is required for wireguard`)
+        return null
+      }
+      const node: WireguardNode = {
+        id,
+        name,
+        type: 'wireguard',
+        server,
+        port: item.port,
+        enabled,
+        privateKey,
+        publicKey,
+        ip,
+      }
+      if (udp !== undefined) node.udp = udp
+      const ipv6 = asOptionalString(item.ipv6)
+      if (ipv6) node.ipv6 = ipv6
+      const psk = asOptionalString(item.preSharedKey)
+      if (psk) node.preSharedKey = psk
+      const reserved = asReservedBytes(item.reserved)
+      if (reserved) node.reserved = reserved
+      if (
+        typeof item.mtu === 'number' &&
+        Number.isInteger(item.mtu) &&
+        item.mtu >= 576 &&
+        item.mtu <= 65535
+      ) {
+        node.mtu = item.mtu
+      }
+      return node
+    }
+
+    case 'socks5': {
+      const node: Socks5Node = {
+        id,
+        name,
+        type: 'socks5',
+        server,
+        port: item.port,
+        enabled,
+      }
+      if (udp !== undefined) node.udp = udp
+      const username = asOptionalString(item.username)
+      if (username) node.username = username
+      const password =
+        typeof item.password === 'string' && item.password.length > 0 ? item.password : undefined
+      if (password) node.password = password
+      if (typeof item.tls === 'boolean') node.tls = item.tls
+      const sni = asOptionalString(item.sni)
+      if (sni) node.sni = sni
+      if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
+      return node
+    }
+
+    case 'http': {
+      const node: HttpProxyNode = {
+        id,
+        name,
+        type: 'http',
+        server,
+        port: item.port,
+        enabled,
+      }
+      if (udp !== undefined) node.udp = udp
+      const username = asOptionalString(item.username)
+      if (username) node.username = username
+      const password =
+        typeof item.password === 'string' && item.password.length > 0 ? item.password : undefined
+      if (password) node.password = password
+      if (typeof item.tls === 'boolean') node.tls = item.tls
+      const sni = asOptionalString(item.sni)
+      if (sni) node.sni = sni
+      if (typeof item.skipCertVerify === 'boolean') node.skipCertVerify = item.skipCertVerify
       return node
     }
   }

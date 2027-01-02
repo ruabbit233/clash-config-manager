@@ -5,12 +5,68 @@ import {
   DEFAULT_RULESET_MIRROR,
   IP_RULE_TYPES,
 } from '@shared/schema'
-import type { ProxyNode, SubscriptionConfig } from '../types'
+import type { ProxyNode, SubscriptionConfig, TrojanNode, VlessNode, VmessNode } from '../types'
 import { dedupeNodeNames } from './shared'
 
 const AUTO_GROUP_NAME = '自动选择'
 const FALLBACK_GROUP_NAME = '故障转移'
 const TEST_URL = 'http://www.gstatic.com/generate_204'
+
+const applyClashTransport = (
+  out: Record<string, unknown>,
+  node: VlessNode | TrojanNode | VmessNode,
+) => {
+  if (node.network === 'httpupgrade') {
+    out.network = 'ws'
+    const wsOpts: Record<string, unknown> = { 'v2ray-http-upgrade': true }
+    if (node.httpUpgradePath) wsOpts.path = node.httpUpgradePath
+    if (node.httpUpgradeHost) wsOpts.headers = { Host: node.httpUpgradeHost }
+    out['ws-opts'] = wsOpts
+    return
+  }
+
+  out.network = node.network
+
+  if (node.network === 'ws' && (node.wsPath || node.wsHost)) {
+    const wsOpts: Record<string, unknown> = {}
+    if (node.wsPath) wsOpts.path = node.wsPath
+    if (node.wsHost) wsOpts.headers = { Host: node.wsHost }
+    out['ws-opts'] = wsOpts
+  } else if (node.network === 'grpc' && node.grpcServiceName) {
+    out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName }
+  } else if (node.network === 'xhttp') {
+    const xhttpOpts: Record<string, unknown> = {}
+    if (node.xhttpPath) xhttpOpts.path = node.xhttpPath
+    if (node.xhttpHost) xhttpOpts.host = node.xhttpHost
+    if (node.xhttpMode) xhttpOpts.mode = node.xhttpMode
+    if (node.xhttpExtra) {
+      try {
+        const extraParsed: unknown = JSON.parse(node.xhttpExtra)
+        if (extraParsed && typeof extraParsed === 'object' && !Array.isArray(extraParsed)) {
+          Object.assign(xhttpOpts, extraParsed)
+        }
+      } catch {
+        // Ignore malformed extra JSON rather than failing entire subscription render.
+      }
+    }
+    if (Object.keys(xhttpOpts).length > 0) {
+      out['xhttp-opts'] = xhttpOpts
+    }
+  } else if (node.network === 'h2') {
+    const h2Opts: Record<string, unknown> = {}
+    if (node.h2Path) h2Opts.path = node.h2Path
+    if (node.h2Host) {
+      const hosts = node.h2Host
+        .split(',')
+        .map((h) => h.trim())
+        .filter((h) => h.length > 0)
+      if (hosts.length > 0) h2Opts.host = hosts
+    }
+    if (Object.keys(h2Opts).length > 0) {
+      out['h2-opts'] = h2Opts
+    }
+  }
+}
 
 const serializeClashProxy = (
   name: string,
@@ -28,7 +84,6 @@ const serializeClashProxy = (
   switch (node.type) {
     case 'vless': {
       out.uuid = node.uuid
-      out.network = node.network
       out.tls = node.tls || Boolean(node.realityPublicKey)
       if (node.flow) out.flow = node.flow
       if (node.servername) out.servername = node.servername
@@ -49,19 +104,7 @@ const serializeClashProxy = (
         }
         out['reality-opts'] = reality
       }
-      if (node.network === 'ws' && (node.wsPath || node.wsHost)) {
-        const wsOpts: Record<string, unknown> = {}
-        if (node.wsPath) wsOpts.path = node.wsPath
-        if (node.wsHost) wsOpts.headers = { Host: node.wsHost }
-        out['ws-opts'] = wsOpts
-      } else if (node.network === 'grpc' && node.grpcServiceName) {
-        out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName }
-      } else if (node.network === 'httpupgrade' && (node.httpUpgradePath || node.httpUpgradeHost)) {
-        const wsOpts: Record<string, unknown> = { 'v2ray-http-upgrade': true }
-        if (node.httpUpgradePath) wsOpts.path = node.httpUpgradePath
-        if (node.httpUpgradeHost) wsOpts.headers = { Host: node.httpUpgradeHost }
-        out['ws-opts'] = wsOpts
-      }
+      applyClashTransport(out, node)
       if (node.packetEncoding) out['packet-encoding'] = node.packetEncoding
       return out
     }
@@ -91,19 +134,11 @@ const serializeClashProxy = (
 
     case 'trojan': {
       out.password = node.password
-      out.network = node.network
       if (node.sni) out.sni = node.sni
       if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
-      if (node.network === 'ws' && (node.wsPath || node.wsHost)) {
-        const wsOpts: Record<string, unknown> = {}
-        if (node.wsPath) wsOpts.path = node.wsPath
-        if (node.wsHost) wsOpts.headers = { Host: node.wsHost }
-        out['ws-opts'] = wsOpts
-      } else if (node.network === 'grpc' && node.grpcServiceName) {
-        out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName }
-      }
+      applyClashTransport(out, node)
       return out
     }
 
@@ -111,25 +146,12 @@ const serializeClashProxy = (
       out.uuid = node.uuid
       out.alterId = node.alterId
       out.cipher = node.cipher
-      out.network = node.network
       out.tls = node.tls
       if (node.servername) out.servername = node.servername
       if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
       if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
       if (node.alpn?.length) out.alpn = [...node.alpn]
-      if (node.network === 'ws' && (node.wsPath || node.wsHost)) {
-        const wsOpts: Record<string, unknown> = {}
-        if (node.wsPath) wsOpts.path = node.wsPath
-        if (node.wsHost) wsOpts.headers = { Host: node.wsHost }
-        out['ws-opts'] = wsOpts
-      } else if (node.network === 'grpc' && node.grpcServiceName) {
-        out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName }
-      } else if (node.network === 'httpupgrade' && (node.httpUpgradePath || node.httpUpgradeHost)) {
-        const wsOpts: Record<string, unknown> = { 'v2ray-http-upgrade': true }
-        if (node.httpUpgradePath) wsOpts.path = node.httpUpgradePath
-        if (node.httpUpgradeHost) wsOpts.headers = { Host: node.httpUpgradeHost }
-        out['ws-opts'] = wsOpts
-      }
+      applyClashTransport(out, node)
       return out
     }
 
@@ -155,6 +177,51 @@ const serializeClashProxy = (
       if (node.congestionController) out['congestion-controller'] = node.congestionController
       if (node.udpRelayMode) out['udp-relay-mode'] = node.udpRelayMode
       if (node.reduceRtt !== undefined) out['reduce-rtt'] = node.reduceRtt
+      return out
+    }
+
+    case 'anytls': {
+      out.password = node.password
+      if (node.sni) out.sni = node.sni
+      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      if (node.clientFingerprint) out['client-fingerprint'] = node.clientFingerprint
+      if (node.alpn?.length) out.alpn = [...node.alpn]
+      if (node.idleSessionCheckInterval !== undefined) {
+        out['idle-session-check-interval'] = node.idleSessionCheckInterval
+      }
+      if (node.idleSessionTimeout !== undefined) {
+        out['idle-session-timeout'] = node.idleSessionTimeout
+      }
+      if (node.minIdleSession !== undefined) out['min-idle-session'] = node.minIdleSession
+      return out
+    }
+
+    case 'wireguard': {
+      out.ip = node.ip
+      if (node.ipv6) out.ipv6 = node.ipv6
+      out['private-key'] = node.privateKey
+      out['public-key'] = node.publicKey
+      if (node.preSharedKey) out['pre-shared-key'] = node.preSharedKey
+      if (node.reserved?.length) out.reserved = [...node.reserved]
+      if (node.mtu !== undefined) out.mtu = node.mtu
+      out.udp = true
+      return out
+    }
+
+    case 'socks5': {
+      if (node.username) out.username = node.username
+      if (node.password) out.password = node.password
+      if (node.tls) out.tls = true
+      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
+      return out
+    }
+
+    case 'http': {
+      if (node.username) out.username = node.username
+      if (node.password) out.password = node.password
+      if (node.tls) out.tls = true
+      if (node.sni) out.sni = node.sni
+      if (node.skipCertVerify !== undefined) out['skip-cert-verify'] = node.skipCertVerify
       return out
     }
   }

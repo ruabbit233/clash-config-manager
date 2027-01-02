@@ -437,14 +437,15 @@ select {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   max-width: 460px;
+  max-height: 92vh;
   width: 100%;
+  display: flex;
+  flex-direction: column;
   animation: modalEnter var(--duration-base) var(--ease-spring);
 }
 
 .modal-card-lg {
   max-width: min(960px, 96vw);
-  display: flex;
-  flex-direction: column;
   max-height: 90vh;
 }
 
@@ -454,6 +455,7 @@ select {
   padding: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .modal-tabs {
@@ -525,6 +527,7 @@ select {
   justify-content: space-between;
   padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .modal-title {
@@ -568,6 +571,9 @@ select {
 
 .modal-body {
   padding: var(--space-5);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .modal-message {
@@ -588,6 +594,7 @@ select {
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5) var(--space-4);
   border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 /* ===== Components: Toast ===== */

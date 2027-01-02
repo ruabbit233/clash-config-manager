@@ -1,4 +1,5 @@
 import type {
+  AnytlsNode,
   BasicProxySettings,
   ConfigApiResponse,
   CustomRule,
@@ -6,6 +7,7 @@ import type {
   DnsPolicyEntry,
   DnsSettings,
   HeadersConfig,
+  HttpProxyNode,
   Hysteria2Node,
   PreviewApiResponse,
   ProxyNode,
@@ -18,6 +20,7 @@ import type {
   SingboxDnsStrategy,
   SingboxRuleSetMode,
   SingboxSettings,
+  Socks5Node,
   Subscription,
   SubscriptionConfig,
   SubscriptionTarget,
@@ -29,9 +32,11 @@ import type {
   VersionSnapshot,
   VlessNode,
   VmessNode,
+  WireguardNode,
 } from '@shared/types'
 
 export type {
+  AnytlsNode,
   BasicProxySettings,
   ConfigApiResponse,
   CustomRule,
@@ -39,6 +44,7 @@ export type {
   DnsPolicyEntry,
   DnsSettings,
   HeadersConfig,
+  HttpProxyNode,
   Hysteria2Node,
   PreviewApiResponse,
   ProxyNode,
@@ -51,6 +57,7 @@ export type {
   SingboxDnsStrategy,
   SingboxRuleSetMode,
   SingboxSettings,
+  Socks5Node,
   Subscription,
   SubscriptionConfig,
   SubscriptionTarget,
@@ -62,6 +69,7 @@ export type {
   VersionSnapshot,
   VlessNode,
   VmessNode,
+  WireguardNode,
 }
 
 export interface Env {

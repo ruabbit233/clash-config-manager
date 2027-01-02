@@ -249,6 +249,155 @@ describe('Clash YAML renderer compatibility', () => {
     badMirror.rulePresets.ruleSetMirror = 'ftp://invalid.example.com'
     expect(validateSubscriptionConfig(badMirror).ok).toBe(false)
   })
+
+  it('renders xhttp, httpupgrade fix, h2, anytls, wireguard, socks5, and http for Clash YAML', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.nodes = [
+      {
+        id: 'n-xhttp',
+        name: 'VLESS XHTTP',
+        type: 'vless',
+        server: 'xh.example.com',
+        port: 443,
+        enabled: true,
+        uuid: 'u1',
+        network: 'xhttp',
+        tls: true,
+        servername: 'xh.example.com',
+        xhttpPath: '/xh',
+        xhttpHost: 'cdn.example.com',
+        xhttpMode: 'stream-one',
+        xhttpExtra: '{"xPaddingBytes":"100-500"}',
+      },
+      {
+        id: 'n-hu',
+        name: 'VLESS HU',
+        type: 'vless',
+        server: 'hu.example.com',
+        port: 443,
+        enabled: true,
+        uuid: 'u2',
+        network: 'httpupgrade',
+        tls: true,
+        httpUpgradePath: '/up',
+        httpUpgradeHost: 'hu.example.com',
+      },
+      {
+        id: 'n-h2',
+        name: 'Trojan H2',
+        type: 'trojan',
+        server: 'h2.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        network: 'h2',
+        h2Path: '/h2',
+        h2Host: 'a.example.com, b.example.com',
+      },
+      {
+        id: 'n-any',
+        name: 'AnyTLS Node',
+        type: 'anytls',
+        server: 'any.example.com',
+        port: 443,
+        enabled: true,
+        password: 'apw',
+        sni: 'any.example.com',
+        idleSessionTimeout: 60,
+      },
+      {
+        id: 'n-wg',
+        name: 'WG Node',
+        type: 'wireguard',
+        server: '162.159.192.1',
+        port: 2408,
+        enabled: true,
+        privateKey: 'priv',
+        publicKey: 'pub',
+        ip: '172.16.0.2/32',
+        reserved: [1, 2, 3],
+        mtu: 1280,
+      },
+      {
+        id: 'n-socks',
+        name: 'SOCKS Node',
+        type: 'socks5',
+        server: 's.example.com',
+        port: 1080,
+        enabled: true,
+        username: 'u',
+        password: 'p',
+      },
+      {
+        id: 'n-http',
+        name: 'HTTP Node',
+        type: 'http',
+        server: 'p.example.com',
+        port: 8443,
+        enabled: true,
+        tls: true,
+        sni: 'p.example.com',
+      },
+    ]
+
+    const parsed = parseYaml(renderClashYaml(config)) as {
+      proxies: Array<Record<string, unknown>>
+    }
+    const byName = new Map(parsed.proxies.map((p) => [p.name as string, p]))
+
+    expect(byName.get('VLESS XHTTP')).toMatchObject({
+      type: 'vless',
+      network: 'xhttp',
+      'xhttp-opts': {
+        path: '/xh',
+        host: 'cdn.example.com',
+        mode: 'stream-one',
+        xPaddingBytes: '100-500',
+      },
+    })
+    expect(byName.get('VLESS HU')).toMatchObject({
+      type: 'vless',
+      network: 'ws',
+      'ws-opts': {
+        'v2ray-http-upgrade': true,
+        path: '/up',
+        headers: { Host: 'hu.example.com' },
+      },
+    })
+    expect(byName.get('Trojan H2')).toMatchObject({
+      type: 'trojan',
+      network: 'h2',
+      'h2-opts': {
+        path: '/h2',
+        host: ['a.example.com', 'b.example.com'],
+      },
+    })
+    expect(byName.get('AnyTLS Node')).toMatchObject({
+      type: 'anytls',
+      password: 'apw',
+      sni: 'any.example.com',
+      'idle-session-timeout': 60,
+    })
+    expect(byName.get('WG Node')).toMatchObject({
+      type: 'wireguard',
+      ip: '172.16.0.2/32',
+      'private-key': 'priv',
+      'public-key': 'pub',
+      reserved: [1, 2, 3],
+      mtu: 1280,
+      udp: true,
+    })
+    expect(byName.get('SOCKS Node')).toMatchObject({
+      type: 'socks5',
+      username: 'u',
+      password: 'p',
+    })
+    expect(byName.get('HTTP Node')).toMatchObject({
+      type: 'http',
+      tls: true,
+      sni: 'p.example.com',
+    })
+  })
 })
 
 describe('custom rule cleaning and validation', () => {

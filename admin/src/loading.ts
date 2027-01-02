@@ -13,7 +13,7 @@ export const renderNodeSkeletons = (count = 4): string => {
     { length: count },
     () => `
       <div class="node-card card skeleton-node-card" aria-hidden="true">
-        <div class="skeleton skeleton-check"></div>
+        <div class="skeleton skeleton-switch"></div>
         <div class="skeleton-node-body">
           <div class="skeleton-node-title">
             <span class="skeleton skeleton-line skeleton-w-35"></span>
@@ -30,7 +30,27 @@ export const renderNodeSkeletons = (count = 4): string => {
       </div>
     `,
   ).join('')
-  return `<div class="skeleton-list">${cards}</div>`
+  return `
+    <div class="skeleton-nodes-wrap" aria-hidden="true">
+      <div class="skeleton-nodes-overview">
+        <div class="card skeleton-stat-card">
+          <span class="skeleton skeleton-line skeleton-w-50"></span>
+          <span class="skeleton skeleton-stat-value"></span>
+          <span class="skeleton skeleton-line skeleton-w-70"></span>
+        </div>
+        <div class="card skeleton-stat-card">
+          <span class="skeleton skeleton-line skeleton-w-50"></span>
+          <span class="skeleton skeleton-line skeleton-w-70"></span>
+          <span class="skeleton skeleton-line skeleton-w-60"></span>
+        </div>
+        <div class="card skeleton-stat-card">
+          <span class="skeleton skeleton-line skeleton-w-50"></span>
+          <span class="skeleton skeleton-line skeleton-w-70"></span>
+        </div>
+      </div>
+      <div class="skeleton-list">${cards}</div>
+    </div>
+  `
 }
 
 export const renderRulesSkeleton = (): string => `

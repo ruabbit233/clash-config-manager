@@ -1,17 +1,36 @@
-import { generateId } from '@shared/schema'
+import { XHTTP_MODES, generateId } from '@shared/schema'
 import type {
+  AnytlsNode,
+  HttpProxyNode,
   Hysteria2Node,
   ProxyNode,
   ProxyProtocol,
   ShadowsocksNode,
+  Socks5Node,
   TransportNetwork,
   TrojanNode,
   TuicNode,
   VlessNode,
   VmessNode,
+  WireguardNode,
 } from '@shared/types'
 import { t } from './i18n'
 import { createModal } from './modal'
+
+type NodeBase = {
+  id: string
+  name: string
+  server: string
+  port: number
+  enabled: boolean
+  udp?: boolean
+}
+
+type CollectResult =
+  | { ok: true; node: ProxyNode }
+  | { ok: false; error: string; field?: HTMLElement }
+
+type BaseResult = { ok: true; base: NodeBase } | { ok: false; error: string; field?: HTMLElement }
 
 const parseAlpnInput = (value: string): string[] | undefined => {
   const items = value
@@ -19,6 +38,29 @@ const parseAlpnInput = (value: string): string[] | undefined => {
     .map((item) => item.trim())
     .filter((item) => item.length > 0)
   return items.length > 0 ? items : undefined
+}
+
+const parseReservedInput = (
+  value: string,
+): { ok: true; value?: number[] } | { ok: false; error: string } => {
+  const trimmed = value.trim()
+  if (!trimmed) return { ok: true }
+  const parts = trimmed.split(',').map((s) => s.trim())
+  const nums: number[] = []
+  for (const p of parts) {
+    if (!/^\d+$/.test(p)) return { ok: false, error: t.nodes.invalidReserved }
+    const n = Number.parseInt(p, 10)
+    if (n < 0 || n > 255) return { ok: false, error: t.nodes.invalidReserved }
+    nums.push(n)
+  }
+  return { ok: true, value: nums }
+}
+
+const makeSectionTitle = (text: string): HTMLDivElement => {
+  const el = document.createElement('div')
+  el.className = 'node-form-section-title form-field--full'
+  el.textContent = text
+  return el
 }
 
 const makeField = (labelText: string, input: HTMLElement, fullWidth = false) => {
@@ -31,9 +73,9 @@ const makeField = (labelText: string, input: HTMLElement, fullWidth = false) => 
   return wrap
 }
 
-const makeCheckbox = (labelText: string, checked: boolean) => {
+const makeCheckbox = (labelText: string, checked: boolean, fullWidth = false) => {
   const wrap = document.createElement('label')
-  wrap.className = 'form-checkbox'
+  wrap.className = `form-checkbox${fullWidth ? ' form-field--full' : ''}`
   const input = document.createElement('input')
   input.type = 'checkbox'
   input.checked = checked
@@ -43,68 +85,198 @@ const makeCheckbox = (labelText: string, checked: boolean) => {
   return { wrap, input }
 }
 
-const makeInput = (value = '', placeholder = '', type = 'text') => {
+const makeInput = (value = '', placeholder = '', type = 'text', listId?: string) => {
   const input = document.createElement('input')
   input.type = type
   input.value = value
   input.placeholder = placeholder
+  if (listId) input.setAttribute('list', listId)
   return input
 }
 
-const makeSelect = (options: Array<[string, string]>, value: string) => {
+const makeTextarea = (value = '', placeholder = '', rows = 3) => {
+  const area = document.createElement('textarea')
+  area.value = value
+  area.placeholder = placeholder
+  area.rows = rows
+  area.className = 'rules-textarea'
+  return area
+}
+
+const makeSelect = (options: ReadonlyArray<readonly [string, string]>, value: string) => {
   const select = document.createElement('select')
   for (const [val, label] of options) select.append(new Option(label, val))
   select.value = value
   return select
 }
 
-type NodeBase = {
-  id: string
-  name: string
-  server: string
-  port: number
-  enabled: boolean
-  udp: boolean
+const makeDatalist = (id: string, items: readonly string[]): HTMLDataListElement => {
+  const dl = document.createElement('datalist')
+  dl.id = id
+  for (const item of items) {
+    const opt = document.createElement('option')
+    opt.value = item
+    dl.append(opt)
+  }
+  return dl
+}
+
+const TRANSPORT_OPTIONS: ReadonlyArray<readonly [TransportNetwork, string]> = [
+  ['tcp', 'TCP'],
+  ['ws', 'WebSocket (ws)'],
+  ['grpc', 'gRPC'],
+  ['httpupgrade', 'HTTPUpgrade'],
+  ['xhttp', 'XHTTP (SplitHTTP)'],
+  ['h2', 'HTTP/2 (h2)'],
+]
+
+type TransportNodeLike = VlessNode | TrojanNode | VmessNode
+
+const createTransportControls = (src?: TransportNodeLike) => {
+  const network = makeSelect(TRANSPORT_OPTIONS, src?.network ?? 'tcp')
+
+  const wsPath = makeInput(src?.wsPath ?? '', '/ws')
+  const wsHost = makeInput(src?.wsHost ?? '', 'host.example.com')
+  const huPath = makeInput(src?.httpUpgradePath ?? '', '/httpupgrade')
+  const huHost = makeInput(src?.httpUpgradeHost ?? '', 'host.example.com')
+  const grpcService = makeInput(src?.grpcServiceName ?? '', 'grpc-service')
+  const xhttpPath = makeInput(src?.xhttpPath ?? '', '/xhttp')
+  const xhttpHost = makeInput(src?.xhttpHost ?? '', 'host.example.com')
+  const xhttpMode = makeSelect(
+    XHTTP_MODES.map((m) => [m, m] as const),
+    src?.xhttpMode && (XHTTP_MODES as readonly string[]).includes(src.xhttpMode)
+      ? src.xhttpMode
+      : 'auto',
+  )
+  const xhttpExtra = makeTextarea(src?.xhttpExtra ?? '', '{"xPaddingBytes":"100-1000"}', 3)
+  const h2Path = makeInput(src?.h2Path ?? '', '/h2')
+  const h2Host = makeInput(src?.h2Host ?? '', 'host1.example.com,host2.example.com')
+
+  const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
+  const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
+  const huPathWrap = makeField(t.nodes.wsPathLabel, huPath)
+  const huHostWrap = makeField(t.nodes.wsHostLabel, huHost)
+  const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService, true)
+  const xhttpPathWrap = makeField(t.nodes.xhttpPathLabel, xhttpPath)
+  const xhttpHostWrap = makeField(t.nodes.xhttpHostLabel, xhttpHost)
+  const xhttpModeWrap = makeField(t.nodes.xhttpModeLabel, xhttpMode)
+  const xhttpExtraWrap = makeField(t.nodes.xhttpExtraLabel, xhttpExtra, true)
+  const h2PathWrap = makeField(t.nodes.h2PathLabel, h2Path)
+  const h2HostWrap = makeField(t.nodes.h2HostLabel, h2Host)
+
+  const sync = () => {
+    const net = network.value as TransportNetwork
+    wsPathWrap.hidden = net !== 'ws'
+    wsHostWrap.hidden = net !== 'ws'
+    huPathWrap.hidden = net !== 'httpupgrade'
+    huHostWrap.hidden = net !== 'httpupgrade'
+    grpcWrap.hidden = net !== 'grpc'
+    xhttpPathWrap.hidden = net !== 'xhttp'
+    xhttpHostWrap.hidden = net !== 'xhttp'
+    xhttpModeWrap.hidden = net !== 'xhttp'
+    xhttpExtraWrap.hidden = net !== 'xhttp'
+    h2PathWrap.hidden = net !== 'h2'
+    h2HostWrap.hidden = net !== 'h2'
+  }
+  network.addEventListener('change', sync)
+  sync()
+
+  return {
+    network,
+    networkWrap: makeField(t.nodes.networkLabel, network),
+    fields: [
+      wsPathWrap,
+      wsHostWrap,
+      huPathWrap,
+      huHostWrap,
+      grpcWrap,
+      xhttpPathWrap,
+      xhttpHostWrap,
+      xhttpModeWrap,
+      xhttpExtraWrap,
+      h2PathWrap,
+      h2HostWrap,
+    ],
+    sync,
+    apply(
+      node: TransportNodeLike,
+    ): { ok: true } | { ok: false; error: string; field: HTMLElement } {
+      const net = network.value as TransportNetwork
+      node.network = net
+      if (net === 'ws') {
+        if (wsPath.value.trim()) node.wsPath = wsPath.value.trim()
+        if (wsHost.value.trim()) node.wsHost = wsHost.value.trim()
+      } else if (net === 'httpupgrade') {
+        if (huPath.value.trim()) node.httpUpgradePath = huPath.value.trim()
+        if (huHost.value.trim()) node.httpUpgradeHost = huHost.value.trim()
+      } else if (net === 'grpc') {
+        if (grpcService.value.trim()) node.grpcServiceName = grpcService.value.trim()
+      } else if (net === 'xhttp') {
+        if (xhttpPath.value.trim()) node.xhttpPath = xhttpPath.value.trim()
+        if (xhttpHost.value.trim()) node.xhttpHost = xhttpHost.value.trim()
+        if (xhttpMode.value) node.xhttpMode = xhttpMode.value
+        const extra = xhttpExtra.value.trim()
+        if (extra) {
+          try {
+            const parsed: unknown = JSON.parse(extra)
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              return { ok: false, error: t.nodes.invalidXhttpExtra, field: xhttpExtra }
+            }
+            node.xhttpExtra = extra
+          } catch {
+            return { ok: false, error: t.nodes.invalidXhttpExtra, field: xhttpExtra }
+          }
+        }
+      } else if (net === 'h2') {
+        if (h2Path.value.trim()) node.h2Path = h2Path.value.trim()
+        if (h2Host.value.trim()) node.h2Host = h2Host.value.trim()
+      }
+      return { ok: true }
+    },
+  }
 }
 
 const buildProtocolFields = (
   protocol: ProxyProtocol,
   existing: ProxyNode | undefined,
   container: HTMLElement,
-  readBase: () => NodeBase | null,
-): (() => ProxyNode | null) => {
+  readBase: () => BaseResult,
+  ids: {
+    fpList: string
+    ssCipherList: string
+    vmessCipherList: string
+    hy2ObfsList: string
+    tuicCcList: string
+    tuicUdpList: string
+  },
+): (() => CollectResult) => {
   container.innerHTML = ''
   const src = existing?.type === protocol ? existing : undefined
 
   if (protocol === 'vless') {
     const vless = src as VlessNode | undefined
     const uuid = makeInput(vless?.uuid ?? '', '00000000-0000-0000-0000-000000000000')
-    const network = makeSelect(
-      [
-        ['tcp', 'TCP'],
-        ['ws', 'WebSocket (ws)'],
-        ['grpc', 'gRPC'],
-        ['httpupgrade', 'HTTPUpgrade'],
-      ],
-      vless?.network ?? 'tcp',
-    )
+    const encryption = makeInput(vless?.encryption ?? '', 'none 或 mlkem768x25519plus...')
+    const transport = createTransportControls(vless)
+    const packetEncoding = makeInput(vless?.packetEncoding ?? '', 'xudp')
+    const flow = makeInput(vless?.flow ?? '', 'xtls-rprx-vision')
     const tlsCheck = makeCheckbox(t.nodes.tlsLabel, vless?.tls ?? true)
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, vless?.skipCertVerify ?? false)
-    const flow = makeInput(vless?.flow ?? '', 'xtls-rprx-vision')
-    const sni = makeInput(vless?.servername ?? '', 'tesla.com')
-    const fp = makeInput(vless?.clientFingerprint ?? 'chrome', 'chrome / edge / firefox')
+    const sni = makeInput(vless?.servername ?? '', 'example.com')
+    const fp = makeInput(
+      vless?.clientFingerprint ?? 'chrome',
+      'chrome / edge / firefox',
+      'text',
+      ids.fpList,
+    )
     const alpn = makeInput(vless?.alpn?.join(',') ?? '', 'h2,http/1.1')
     const pk = makeInput(vless?.realityPublicKey ?? '', '留空表示普通 TLS')
     const sid = makeInput(vless?.realityShortId ?? '', '可选')
     const supportPqCheck = makeCheckbox(
       t.nodes.supportX25519Mlkem768Label,
       vless?.supportX25519Mlkem768 ?? false,
+      true,
     )
-    const encryption = makeInput(vless?.encryption ?? '', 'none 或 mlkem768x25519plus...')
-    const wsPath = makeInput(vless?.wsPath ?? vless?.httpUpgradePath ?? '', '/path')
-    const wsHost = makeInput(vless?.wsHost ?? vless?.httpUpgradeHost ?? '', 'host.example.com')
-    const grpcService = makeInput(vless?.grpcServiceName ?? '', 'grpc-service')
-    const packetEncoding = makeInput(vless?.packetEncoding ?? '', 'xudp')
 
     const flowWrap = makeField(t.nodes.flowLabel, flow)
     const sniWrap = makeField(t.nodes.sniLabel, sni)
@@ -112,44 +284,39 @@ const buildProtocolFields = (
     const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
     const pkWrap = makeField(t.nodes.realityPkLabel, pk)
     const sidWrap = makeField(t.nodes.realitySidLabel, sid)
-    const pqWrap = supportPqCheck.wrap
-    pqWrap.classList.add('form-field--full')
-    const encryptionWrap = makeField(t.nodes.encryptionLabel, encryption, true)
-    const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
-    const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
-    const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
 
     const syncVisibility = () => {
-      const net = network.value as TransportNetwork
+      const net = transport.network.value as TransportNetwork
       const isTls = tlsCheck.input.checked
-      const isWsLike = net === 'ws' || net === 'httpupgrade'
+      const hasReality = Boolean(pk.value.trim())
       flowWrap.hidden = net !== 'tcp'
-      wsPathWrap.hidden = !isWsLike
-      wsHostWrap.hidden = !isWsLike
-      grpcWrap.hidden = net !== 'grpc'
       sniWrap.hidden = !isTls
       fpWrap.hidden = !isTls
       alpnWrap.hidden = !isTls
       skipCert.wrap.hidden = !isTls
       pkWrap.hidden = !isTls
       sidWrap.hidden = !isTls
-      pqWrap.hidden = !isTls
+      supportPqCheck.wrap.hidden = !(isTls && hasReality)
     }
 
     pk.addEventListener('input', () => {
       if (pk.value.trim() && !tlsCheck.input.checked) tlsCheck.input.checked = true
       syncVisibility()
     })
-    network.addEventListener('change', syncVisibility)
+    transport.network.addEventListener('change', syncVisibility)
     tlsCheck.input.addEventListener('change', syncVisibility)
     syncVisibility()
 
     container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
       makeField(t.nodes.uuidLabel, uuid, true),
-      encryptionWrap,
-      makeField(t.nodes.networkLabel, network),
+      makeField(t.nodes.encryptionLabel, encryption, true),
+      makeSectionTitle(t.nodes.sectionTransport),
+      transport.networkWrap,
       makeField(t.nodes.packetEncodingLabel, packetEncoding),
       flowWrap,
+      ...transport.fields,
+      makeSectionTitle(t.nodes.sectionSecurity),
       tlsCheck.wrap,
       skipCert.wrap,
       sniWrap,
@@ -157,26 +324,23 @@ const buildProtocolFields = (
       alpnWrap,
       pkWrap,
       sidWrap,
-      pqWrap,
-      wsPathWrap,
-      wsHostWrap,
-      grpcWrap,
+      supportPqCheck.wrap,
     )
 
     return () => {
-      const base = readBase()
-      if (!base || !uuid.value.trim()) return null
-      const net = network.value as TransportNetwork
+      const b = readBase()
+      if (!b.ok) return b
+      if (!uuid.value.trim()) return { ok: false, error: t.nodes.invalidUuid, field: uuid }
       const hasReality = Boolean(pk.value.trim())
       const useTls = tlsCheck.input.checked || hasReality
       const node: VlessNode = {
-        ...base,
+        ...b.base,
         type: 'vless',
         uuid: uuid.value.trim(),
-        network: net,
+        network: transport.network.value as TransportNetwork,
         tls: useTls,
       }
-      if (net === 'tcp' && flow.value.trim()) node.flow = flow.value.trim()
+      if (node.network === 'tcp' && flow.value.trim()) node.flow = flow.value.trim()
       const enc = encryption.value.trim()
       if (enc && enc.toLowerCase() !== 'none') node.encryption = enc
       if (useTls) {
@@ -188,117 +352,95 @@ const buildProtocolFields = (
         if (hasReality) {
           node.realityPublicKey = pk.value.trim()
           if (sid.value.trim()) node.realityShortId = sid.value.trim()
-          if (supportPqCheck.input.checked) {
-            node.supportX25519Mlkem768 = true
-          } else if (vless?.supportX25519Mlkem768 === true) {
-            node.supportX25519Mlkem768 = false
-          }
+          if (supportPqCheck.input.checked) node.supportX25519Mlkem768 = true
+          else if (vless?.supportX25519Mlkem768 === true) node.supportX25519Mlkem768 = false
         }
       }
-      if (net === 'ws') {
-        if (wsPath.value.trim()) node.wsPath = wsPath.value.trim()
-        if (wsHost.value.trim()) node.wsHost = wsHost.value.trim()
-      } else if (net === 'httpupgrade') {
-        if (wsPath.value.trim()) node.httpUpgradePath = wsPath.value.trim()
-        if (wsHost.value.trim()) node.httpUpgradeHost = wsHost.value.trim()
-      } else if (net === 'grpc' && grpcService.value.trim()) {
-        node.grpcServiceName = grpcService.value.trim()
-      }
+      const tr = transport.apply(node)
+      if (!tr.ok) return tr
       if (packetEncoding.value.trim()) node.packetEncoding = packetEncoding.value.trim()
-      return node
+      return { ok: true, node }
     }
   }
 
   if (protocol === 'ss') {
     const ss = src as ShadowsocksNode | undefined
-    const cipher = makeInput(ss?.cipher ?? 'aes-256-gcm', 'aes-256-gcm / 2022-blake3-aes-128-gcm')
+    const cipher = makeInput(
+      ss?.cipher ?? 'aes-256-gcm',
+      'aes-256-gcm / 2022-blake3-aes-128-gcm',
+      'text',
+      ids.ssCipherList,
+    )
     const password = makeInput(ss?.password ?? '', '密码')
-    const plugin = makeInput(ss?.plugin ?? '', 'obfs / v2ray-plugin')
-    const pluginOpts = makeInput(ss?.pluginOpts ?? '', 'mode=http;host=example.com')
+    const plugin = makeInput(ss?.plugin ?? '', 'obfs-local / v2ray-plugin')
+    const pluginOpts = makeInput(ss?.pluginOpts ?? '', 'obfs=http;obfs-host=example.com')
 
     container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
       makeField(t.nodes.cipherLabel, cipher),
       makeField(t.nodes.passwordLabel, password),
+      makeSectionTitle(t.nodes.sectionTransport),
       makeField(t.nodes.pluginLabel, plugin),
       makeField(t.nodes.pluginOptsLabel, pluginOpts),
     )
 
     return () => {
-      const base = readBase()
-      if (!base || !cipher.value.trim() || !password.value) return null
+      const b = readBase()
+      if (!b.ok) return b
+      if (!cipher.value.trim()) return { ok: false, error: t.nodes.invalidCipher, field: cipher }
+      if (!password.value) return { ok: false, error: t.nodes.invalidPassword, field: password }
       const node: ShadowsocksNode = {
-        ...base,
+        ...b.base,
         type: 'ss',
         cipher: cipher.value.trim(),
         password: password.value,
       }
       if (plugin.value.trim()) node.plugin = plugin.value.trim()
       if (pluginOpts.value.trim()) node.pluginOpts = pluginOpts.value.trim()
-      return node
+      return { ok: true, node }
     }
   }
 
   if (protocol === 'trojan') {
     const trojan = src as TrojanNode | undefined
     const password = makeInput(trojan?.password ?? '', '密码')
-    const network = makeSelect(
-      [
-        ['tcp', 'TCP'],
-        ['ws', 'WebSocket (ws)'],
-        ['grpc', 'gRPC'],
-      ],
-      trojan?.network ?? 'tcp',
-    )
+    const transport = createTransportControls(trojan)
     const sni = makeInput(trojan?.sni ?? '', 'example.com')
-    const fp = makeInput(trojan?.clientFingerprint ?? '', 'chrome')
+    const fp = makeInput(trojan?.clientFingerprint ?? '', 'chrome', 'text', ids.fpList)
     const alpn = makeInput(trojan?.alpn?.join(',') ?? '', 'h2,http/1.1')
-    const wsPath = makeInput(trojan?.wsPath ?? '', '/path')
-    const wsHost = makeInput(trojan?.wsHost ?? '', 'host.example.com')
-    const grpcService = makeInput(trojan?.grpcServiceName ?? '', 'grpc-service')
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, trojan?.skipCertVerify ?? false)
 
-    const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
-    const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
-    const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
-
-    const syncVisibility = () => {
-      const net = network.value as TrojanNode['network']
-      wsPathWrap.hidden = net !== 'ws'
-      wsHostWrap.hidden = net !== 'ws'
-      grpcWrap.hidden = net !== 'grpc'
-    }
-    network.addEventListener('change', syncVisibility)
-    syncVisibility()
-
     container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
       makeField(t.nodes.passwordLabel, password, true),
-      makeField(t.nodes.networkLabel, network),
+      makeSectionTitle(t.nodes.sectionTransport),
+      transport.networkWrap,
+      ...transport.fields,
+      makeSectionTitle(t.nodes.sectionSecurity),
       makeField(t.nodes.sniLabel, sni),
       makeField(t.nodes.fpLabel, fp),
       makeField(t.nodes.alpnLabel, alpn),
-      wsPathWrap,
-      wsHostWrap,
-      grpcWrap,
       skipCert.wrap,
     )
 
     return () => {
-      const base = readBase()
-      if (!base || !password.value) return null
-      const net = network.value as TrojanNode['network']
-      const node: TrojanNode = { ...base, type: 'trojan', password: password.value, network: net }
+      const b = readBase()
+      if (!b.ok) return b
+      if (!password.value) return { ok: false, error: t.nodes.invalidPassword, field: password }
+      const node: TrojanNode = {
+        ...b.base,
+        type: 'trojan',
+        password: password.value,
+        network: transport.network.value as TransportNetwork,
+      }
       if (sni.value.trim()) node.sni = sni.value.trim()
       if (skipCert.input.checked) node.skipCertVerify = true
       if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
       const alpnList = parseAlpnInput(alpn.value)
       if (alpnList) node.alpn = alpnList
-      if (net === 'ws') {
-        if (wsPath.value.trim()) node.wsPath = wsPath.value.trim()
-        if (wsHost.value.trim()) node.wsHost = wsHost.value.trim()
-      } else if (net === 'grpc' && grpcService.value.trim()) {
-        node.grpcServiceName = grpcService.value.trim()
-      }
-      return node
+      const tr = transport.apply(node)
+      if (!tr.ok) return tr
+      return { ok: true, node }
     }
   }
 
@@ -306,75 +448,61 @@ const buildProtocolFields = (
     const vmess = src as VmessNode | undefined
     const uuid = makeInput(vmess?.uuid ?? '', '00000000-0000-0000-0000-000000000000')
     const alterId = makeInput(String(vmess?.alterId ?? 0), '0', 'number')
-    const cipher = makeInput(vmess?.cipher ?? 'auto', 'auto / aes-128-gcm')
-    const network = makeSelect(
-      [
-        ['tcp', 'TCP'],
-        ['ws', 'WebSocket (ws)'],
-        ['grpc', 'gRPC'],
-        ['httpupgrade', 'HTTPUpgrade'],
-      ],
-      vmess?.network ?? 'tcp',
+    const cipher = makeInput(
+      vmess?.cipher ?? 'auto',
+      'auto / aes-128-gcm',
+      'text',
+      ids.vmessCipherList,
     )
-    const sni = makeInput(vmess?.servername ?? '', 'example.com')
-    const fp = makeInput(vmess?.clientFingerprint ?? '', 'chrome')
-    const alpn = makeInput(vmess?.alpn?.join(',') ?? '', 'h2,http/1.1')
-    const wsPath = makeInput(vmess?.wsPath ?? vmess?.httpUpgradePath ?? '', '/path')
-    const wsHost = makeInput(vmess?.wsHost ?? vmess?.httpUpgradeHost ?? '', 'host.example.com')
-    const grpcService = makeInput(vmess?.grpcServiceName ?? '', 'grpc-service')
+    const transport = createTransportControls(vmess)
     const tlsCheck = makeCheckbox(t.nodes.tlsLabel, vmess?.tls ?? false)
     const skipCert = makeCheckbox(t.nodes.skipCertLabel, vmess?.skipCertVerify ?? false)
+    const sni = makeInput(vmess?.servername ?? '', 'example.com')
+    const fp = makeInput(vmess?.clientFingerprint ?? '', 'chrome', 'text', ids.fpList)
+    const alpn = makeInput(vmess?.alpn?.join(',') ?? '', 'h2,http/1.1')
 
     const sniWrap = makeField(t.nodes.sniLabel, sni)
     const fpWrap = makeField(t.nodes.fpLabel, fp)
     const alpnWrap = makeField(t.nodes.alpnLabel, alpn)
-    const wsPathWrap = makeField(t.nodes.wsPathLabel, wsPath)
-    const wsHostWrap = makeField(t.nodes.wsHostLabel, wsHost)
-    const grpcWrap = makeField(t.nodes.grpcServiceLabel, grpcService)
 
     const syncVisibility = () => {
-      const net = network.value as TransportNetwork
       const isTls = tlsCheck.input.checked
-      const isWsLike = net === 'ws' || net === 'httpupgrade'
-      wsPathWrap.hidden = !isWsLike
-      wsHostWrap.hidden = !isWsLike
-      grpcWrap.hidden = net !== 'grpc'
       sniWrap.hidden = !isTls
       fpWrap.hidden = !isTls
       alpnWrap.hidden = !isTls
       skipCert.wrap.hidden = !isTls
     }
-    network.addEventListener('change', syncVisibility)
     tlsCheck.input.addEventListener('change', syncVisibility)
     syncVisibility()
 
     container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
       makeField(t.nodes.uuidLabel, uuid, true),
       makeField(t.nodes.alterIdLabel, alterId),
       makeField(t.nodes.cipherLabel, cipher),
-      makeField(t.nodes.networkLabel, network),
+      makeSectionTitle(t.nodes.sectionTransport),
+      transport.networkWrap,
+      ...transport.fields,
+      makeSectionTitle(t.nodes.sectionSecurity),
       tlsCheck.wrap,
       skipCert.wrap,
       sniWrap,
       fpWrap,
       alpnWrap,
-      wsPathWrap,
-      wsHostWrap,
-      grpcWrap,
     )
 
     return () => {
-      const base = readBase()
-      if (!base || !uuid.value.trim()) return null
-      const net = network.value as TransportNetwork
+      const b = readBase()
+      if (!b.ok) return b
+      if (!uuid.value.trim()) return { ok: false, error: t.nodes.invalidUuid, field: uuid }
       const aid = Number.parseInt(alterId.value, 10)
       const node: VmessNode = {
-        ...base,
+        ...b.base,
         type: 'vmess',
         uuid: uuid.value.trim(),
         alterId: Number.isInteger(aid) && aid >= 0 ? aid : 0,
         cipher: cipher.value.trim() || 'auto',
-        network: net,
+        network: transport.network.value as TransportNetwork,
         tls: tlsCheck.input.checked,
       }
       if (tlsCheck.input.checked) {
@@ -384,16 +512,9 @@ const buildProtocolFields = (
         const alpnList = parseAlpnInput(alpn.value)
         if (alpnList) node.alpn = alpnList
       }
-      if (net === 'ws') {
-        if (wsPath.value.trim()) node.wsPath = wsPath.value.trim()
-        if (wsHost.value.trim()) node.wsHost = wsHost.value.trim()
-      } else if (net === 'httpupgrade') {
-        if (wsPath.value.trim()) node.httpUpgradePath = wsPath.value.trim()
-        if (wsHost.value.trim()) node.httpUpgradeHost = wsHost.value.trim()
-      } else if (net === 'grpc' && grpcService.value.trim()) {
-        node.grpcServiceName = grpcService.value.trim()
-      }
-      return node
+      const tr = transport.apply(node)
+      if (!tr.ok) return tr
+      return { ok: true, node }
     }
   }
 
@@ -402,7 +523,7 @@ const buildProtocolFields = (
     const password = makeInput(hy2?.password ?? '', '密码')
     const sni = makeInput(hy2?.sni ?? '', 'example.com')
     const alpn = makeInput(hy2?.alpn?.join(',') ?? '', 'h3')
-    const obfs = makeInput(hy2?.obfs ?? '', 'salamander')
+    const obfs = makeInput(hy2?.obfs ?? '', 'salamander', 'text', ids.hy2ObfsList)
     const obfsPassword = makeInput(hy2?.obfsPassword ?? '', '可选')
     const ports = makeInput(hy2?.ports ?? '', '20000-40000')
     const up = makeInput(hy2?.up ?? '', '100 Mbps')
@@ -418,21 +539,30 @@ const buildProtocolFields = (
     syncVisibility()
 
     container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
       makeField(t.nodes.passwordLabel, password, true),
-      makeField(t.nodes.sniLabel, sni),
-      makeField(t.nodes.alpnLabel, alpn),
+      makeSectionTitle(t.nodes.sectionTransport),
       makeField(t.nodes.obfsLabel, obfs),
       obfsPwWrap,
       makeField(t.nodes.portsLabel, ports),
       makeField(t.nodes.upLabel, up),
       makeField(t.nodes.downLabel, down),
+      makeSectionTitle(t.nodes.sectionSecurity),
+      makeField(t.nodes.sniLabel, sni),
+      makeField(t.nodes.alpnLabel, alpn),
       skipCert.wrap,
     )
 
     return () => {
-      const base = readBase()
-      if (!base || !password.value) return null
-      const node: Hysteria2Node = { ...base, type: 'hysteria2', password: password.value }
+      const b = readBase()
+      if (!b.ok) return b
+      if (!password.value) return { ok: false, error: t.nodes.invalidPassword, field: password }
+      const node: Hysteria2Node = {
+        ...b.base,
+        udp: true,
+        type: 'hysteria2',
+        password: password.value,
+      }
       if (sni.value.trim()) node.sni = sni.value.trim()
       if (skipCert.input.checked) node.skipCertVerify = true
       const alpnList = parseAlpnInput(alpn.value)
@@ -445,49 +575,246 @@ const buildProtocolFields = (
       if (ports.value.trim()) node.ports = ports.value.trim()
       if (up.value.trim()) node.up = up.value.trim()
       if (down.value.trim()) node.down = down.value.trim()
-      return node
+      return { ok: true, node }
     }
   }
 
-  // tuic
-  const tuic = src as TuicNode | undefined
-  const uuid = makeInput(tuic?.uuid ?? '', '00000000-0000-0000-0000-000000000000')
-  const password = makeInput(tuic?.password ?? '', '密码')
-  const sni = makeInput(tuic?.sni ?? '', 'example.com')
-  const alpn = makeInput(tuic?.alpn?.join(',') ?? '', 'h3')
-  const cc = makeInput(tuic?.congestionController ?? 'bbr', 'bbr / cubic / new_reno')
-  const udpMode = makeInput(tuic?.udpRelayMode ?? 'native', 'native / quic')
-  const skipCert = makeCheckbox(t.nodes.skipCertLabel, tuic?.skipCertVerify ?? false)
-  const reduceRtt = makeCheckbox(t.nodes.reduceRttLabel, tuic?.reduceRtt ?? false)
+  if (protocol === 'tuic') {
+    const tuic = src as TuicNode | undefined
+    const uuid = makeInput(tuic?.uuid ?? '', '00000000-0000-0000-0000-000000000000')
+    const password = makeInput(tuic?.password ?? '', '密码')
+    const sni = makeInput(tuic?.sni ?? '', 'example.com')
+    const alpn = makeInput(tuic?.alpn?.join(',') ?? '', 'h3')
+    const cc = makeInput(
+      tuic?.congestionController ?? 'bbr',
+      'bbr / cubic / new_reno',
+      'text',
+      ids.tuicCcList,
+    )
+    const udpMode = makeInput(
+      tuic?.udpRelayMode ?? 'native',
+      'native / quic',
+      'text',
+      ids.tuicUdpList,
+    )
+    const skipCert = makeCheckbox(t.nodes.skipCertLabel, tuic?.skipCertVerify ?? false)
+    const reduceRtt = makeCheckbox(t.nodes.reduceRttLabel, tuic?.reduceRtt ?? false)
+
+    container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
+      makeField(t.nodes.uuidLabel, uuid),
+      makeField(t.nodes.passwordLabel, password),
+      makeSectionTitle(t.nodes.sectionTransport),
+      makeField(t.nodes.ccLabel, cc),
+      makeField(t.nodes.udpModeLabel, udpMode),
+      reduceRtt.wrap,
+      makeSectionTitle(t.nodes.sectionSecurity),
+      makeField(t.nodes.sniLabel, sni),
+      makeField(t.nodes.alpnLabel, alpn),
+      skipCert.wrap,
+    )
+
+    return () => {
+      const b = readBase()
+      if (!b.ok) return b
+      if (!uuid.value.trim()) return { ok: false, error: t.nodes.invalidUuid, field: uuid }
+      const node: TuicNode = {
+        ...b.base,
+        udp: true,
+        type: 'tuic',
+        uuid: uuid.value.trim(),
+        password: password.value,
+      }
+      if (sni.value.trim()) node.sni = sni.value.trim()
+      if (skipCert.input.checked) node.skipCertVerify = true
+      const alpnList = parseAlpnInput(alpn.value)
+      if (alpnList) node.alpn = alpnList
+      if (cc.value.trim()) node.congestionController = cc.value.trim()
+      if (udpMode.value.trim()) node.udpRelayMode = udpMode.value.trim()
+      if (reduceRtt.input.checked) node.reduceRtt = true
+      return { ok: true, node }
+    }
+  }
+
+  if (protocol === 'anytls') {
+    const anytls = src as AnytlsNode | undefined
+    const password = makeInput(anytls?.password ?? '', '密码')
+    const sni = makeInput(anytls?.sni ?? '', 'example.com')
+    const fp = makeInput(anytls?.clientFingerprint ?? '', 'chrome', 'text', ids.fpList)
+    const alpn = makeInput(anytls?.alpn?.join(',') ?? '', 'h2,http/1.1')
+    const skipCert = makeCheckbox(t.nodes.skipCertLabel, anytls?.skipCertVerify ?? false)
+    const idleCheck = makeInput(
+      anytls?.idleSessionCheckInterval !== undefined ? String(anytls.idleSessionCheckInterval) : '',
+      '30',
+      'number',
+    )
+    const idleTimeout = makeInput(
+      anytls?.idleSessionTimeout !== undefined ? String(anytls.idleSessionTimeout) : '',
+      '30',
+      'number',
+    )
+    const minIdle = makeInput(
+      anytls?.minIdleSession !== undefined ? String(anytls.minIdleSession) : '',
+      '0',
+      'number',
+    )
+
+    container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
+      makeField(t.nodes.passwordLabel, password, true),
+      makeSectionTitle(t.nodes.sectionSecurity),
+      makeField(t.nodes.sniLabel, sni),
+      makeField(t.nodes.fpLabel, fp),
+      makeField(t.nodes.alpnLabel, alpn),
+      skipCert.wrap,
+      makeSectionTitle(t.nodes.sectionTransport),
+      makeField(t.nodes.anytlsIdleCheckLabel, idleCheck),
+      makeField(t.nodes.anytlsIdleTimeoutLabel, idleTimeout),
+      makeField(t.nodes.anytlsMinIdleLabel, minIdle),
+    )
+
+    return () => {
+      const b = readBase()
+      if (!b.ok) return b
+      if (!password.value) return { ok: false, error: t.nodes.invalidPassword, field: password }
+      const node: AnytlsNode = {
+        ...b.base,
+        type: 'anytls',
+        password: password.value,
+      }
+      if (sni.value.trim()) node.sni = sni.value.trim()
+      if (skipCert.input.checked) node.skipCertVerify = true
+      if (fp.value.trim()) node.clientFingerprint = fp.value.trim()
+      const alpnList = parseAlpnInput(alpn.value)
+      if (alpnList) node.alpn = alpnList
+      const ic = Number.parseInt(idleCheck.value.trim(), 10)
+      if (Number.isInteger(ic) && ic > 0) node.idleSessionCheckInterval = ic
+      const it = Number.parseInt(idleTimeout.value.trim(), 10)
+      if (Number.isInteger(it) && it > 0) node.idleSessionTimeout = it
+      const mi = Number.parseInt(minIdle.value.trim(), 10)
+      if (Number.isInteger(mi) && mi >= 0) node.minIdleSession = mi
+      return { ok: true, node }
+    }
+  }
+
+  if (protocol === 'wireguard') {
+    const wg = src as WireguardNode | undefined
+    const privateKey = makeInput(wg?.privateKey ?? '', 'Base64 Private Key')
+    const publicKey = makeInput(wg?.publicKey ?? '', 'Base64 Peer Public Key')
+    const psk = makeInput(wg?.preSharedKey ?? '', '可选')
+    const ip = makeInput(wg?.ip ?? '', '172.16.0.2/32')
+    const ipv6 = makeInput(wg?.ipv6 ?? '', 'fd01::2/128')
+    const reserved = makeInput(wg?.reserved?.join(',') ?? '', '0,0,0')
+    const mtu = makeInput(wg?.mtu !== undefined ? String(wg.mtu) : '', '1280', 'number')
+
+    container.append(
+      makeSectionTitle(t.nodes.sectionAuth),
+      makeField(t.nodes.wgPrivateKeyLabel, privateKey, true),
+      makeField(t.nodes.wgPublicKeyLabel, publicKey, true),
+      makeField(t.nodes.wgPskLabel, psk, true),
+      makeSectionTitle(t.nodes.sectionTransport),
+      makeField(t.nodes.wgIpLabel, ip),
+      makeField(t.nodes.wgIpv6Label, ipv6),
+      makeField(t.nodes.wgReservedLabel, reserved),
+      makeField(t.nodes.wgMtuLabel, mtu),
+    )
+
+    return () => {
+      const b = readBase()
+      if (!b.ok) return b
+      if (!privateKey.value.trim()) {
+        return { ok: false, error: t.nodes.invalidWgKeys, field: privateKey }
+      }
+      if (!publicKey.value.trim()) {
+        return { ok: false, error: t.nodes.invalidWgKeys, field: publicKey }
+      }
+      if (!ip.value.trim()) return { ok: false, error: t.nodes.invalidWgKeys, field: ip }
+      const resParsed = parseReservedInput(reserved.value)
+      if (!resParsed.ok) return { ok: false, error: resParsed.error, field: reserved }
+      let mtuNum: number | undefined
+      if (mtu.value.trim()) {
+        const parsed = Number.parseInt(mtu.value.trim(), 10)
+        if (!Number.isInteger(parsed) || parsed < 576 || parsed > 65535) {
+          return { ok: false, error: t.nodes.invalidMtu, field: mtu }
+        }
+        mtuNum = parsed
+      }
+      const node: WireguardNode = {
+        ...b.base,
+        udp: true,
+        type: 'wireguard',
+        privateKey: privateKey.value.trim(),
+        publicKey: publicKey.value.trim(),
+        ip: ip.value.trim(),
+      }
+      if (ipv6.value.trim()) node.ipv6 = ipv6.value.trim()
+      if (psk.value.trim()) node.preSharedKey = psk.value.trim()
+      if (resParsed.value?.length) node.reserved = resParsed.value
+      if (mtuNum !== undefined) node.mtu = mtuNum
+      return { ok: true, node }
+    }
+  }
+
+  // socks5 or http
+  const isHttp = protocol === 'http'
+  const proxy = src as Socks5Node | HttpProxyNode | undefined
+  const username = makeInput(proxy?.username ?? '', '留空表示无认证')
+  const password = makeInput(proxy?.password ?? '', '留空表示无认证')
+  const tlsCheck = makeCheckbox(t.nodes.tlsLabel, proxy?.tls ?? false)
+  const sni = makeInput(proxy?.sni ?? '', 'example.com')
+  const skipCert = makeCheckbox(t.nodes.skipCertLabel, proxy?.skipCertVerify ?? false)
+
+  const sniWrap = makeField(t.nodes.sniLabel, sni)
+  const syncVisibility = () => {
+    const isTls = tlsCheck.input.checked
+    sniWrap.hidden = !isTls || !isHttp
+    skipCert.wrap.hidden = !isTls
+  }
+  tlsCheck.input.addEventListener('change', syncVisibility)
+  syncVisibility()
 
   container.append(
-    makeField(t.nodes.uuidLabel, uuid),
+    makeSectionTitle(t.nodes.sectionAuth),
+    makeField(t.nodes.usernameLabel, username),
     makeField(t.nodes.passwordLabel, password),
-    makeField(t.nodes.sniLabel, sni),
-    makeField(t.nodes.alpnLabel, alpn),
-    makeField(t.nodes.ccLabel, cc),
-    makeField(t.nodes.udpModeLabel, udpMode),
+    makeSectionTitle(t.nodes.sectionSecurity),
+    tlsCheck.wrap,
     skipCert.wrap,
-    reduceRtt.wrap,
+    sniWrap,
   )
 
   return () => {
-    const base = readBase()
-    if (!base || !uuid.value.trim()) return null
-    const node: TuicNode = {
-      ...base,
-      type: 'tuic',
-      uuid: uuid.value.trim(),
-      password: password.value,
+    const b = readBase()
+    if (!b.ok) return b
+    if (isHttp) {
+      const node: HttpProxyNode = {
+        id: b.base.id,
+        name: b.base.name,
+        server: b.base.server,
+        port: b.base.port,
+        enabled: b.base.enabled,
+        type: 'http',
+      }
+      if (username.value.trim()) node.username = username.value.trim()
+      if (password.value) node.password = password.value
+      if (tlsCheck.input.checked) {
+        node.tls = true
+        if (sni.value.trim()) node.sni = sni.value.trim()
+        if (skipCert.input.checked) node.skipCertVerify = true
+      }
+      return { ok: true, node }
     }
-    if (sni.value.trim()) node.sni = sni.value.trim()
-    if (skipCert.input.checked) node.skipCertVerify = true
-    const alpnList = parseAlpnInput(alpn.value)
-    if (alpnList) node.alpn = alpnList
-    if (cc.value.trim()) node.congestionController = cc.value.trim()
-    if (udpMode.value.trim()) node.udpRelayMode = udpMode.value.trim()
-    if (reduceRtt.input.checked) node.reduceRtt = true
-    return node
+    const node: Socks5Node = {
+      ...b.base,
+      type: 'socks5',
+    }
+    if (username.value.trim()) node.username = username.value.trim()
+    if (password.value) node.password = password.value
+    if (tlsCheck.input.checked) {
+      node.tls = true
+      if (skipCert.input.checked) node.skipCertVerify = true
+    }
+    return { ok: true, node }
   }
 }
 
@@ -507,6 +834,38 @@ export const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | nul
       onClose: () => finish(null),
     })
 
+    const uid = Math.random().toString(36).slice(2, 8)
+    const ids = {
+      fpList: `fp-list-${uid}`,
+      ssCipherList: `ss-cipher-${uid}`,
+      vmessCipherList: `vmess-cipher-${uid}`,
+      hy2ObfsList: `hy2-obfs-${uid}`,
+      tuicCcList: `tuic-cc-${uid}`,
+      tuicUdpList: `tuic-udp-${uid}`,
+    }
+
+    const datalists = [
+      makeDatalist(ids.fpList, ['chrome', 'edge', 'firefox', 'safari', 'ios', 'android', 'random']),
+      makeDatalist(ids.ssCipherList, [
+        'aes-256-gcm',
+        'aes-128-gcm',
+        'chacha20-ietf-poly1305',
+        '2022-blake3-aes-128-gcm',
+        '2022-blake3-aes-256-gcm',
+        '2022-blake3-chacha20-poly1305',
+      ]),
+      makeDatalist(ids.vmessCipherList, [
+        'auto',
+        'aes-128-gcm',
+        'chacha20-poly1305',
+        'none',
+        'zero',
+      ]),
+      makeDatalist(ids.hy2ObfsList, ['salamander']),
+      makeDatalist(ids.tuicCcList, ['bbr', 'cubic', 'new_reno']),
+      makeDatalist(ids.tuicUdpList, ['native', 'quic']),
+    ]
+
     const form = document.createElement('div')
     form.className = 'node-form-grid'
 
@@ -519,6 +878,10 @@ export const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | nul
         ['vmess', 'VMess'],
         ['hysteria2', 'Hysteria2'],
         ['tuic', 'TUIC'],
+        ['anytls', 'AnyTLS'],
+        ['wireguard', 'WireGuard'],
+        ['socks5', 'SOCKS5'],
+        ['http', 'HTTP / HTTPS'],
       ],
       existing?.type ?? 'vless',
     )
@@ -534,6 +897,7 @@ export const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | nul
     errEl.hidden = true
 
     form.append(
+      makeSectionTitle(t.nodes.sectionBase),
       makeField(t.nodes.nameLabel, nameInput),
       makeField(t.nodes.typeLabel, typeSelect),
       makeField(t.nodes.serverLabel, serverInput),
@@ -541,21 +905,43 @@ export const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | nul
       udpCheck.wrap,
       dynamicFields,
       errEl,
+      ...datalists,
     )
     modal.body.append(form)
 
-    const readBase = (): NodeBase | null => {
+    const clearValidation = () => {
+      errEl.hidden = true
+      errEl.textContent = ''
+      form.querySelectorAll('.is-invalid').forEach((el) => el.classList.remove('is-invalid'))
+    }
+
+    const syncUdpVisibility = () => {
+      const p = typeSelect.value as ProxyProtocol
+      const hideUdp = p === 'hysteria2' || p === 'tuic' || p === 'wireguard' || p === 'http'
+      udpCheck.wrap.hidden = hideUdp
+    }
+
+    const readBase = (): BaseResult => {
       const name = nameInput.value.trim()
+      if (!name) return { ok: false, error: t.nodes.invalidName, field: nameInput }
       const server = serverInput.value.trim()
+      if (!server) return { ok: false, error: t.nodes.invalidServer, field: serverInput }
       const port = Number.parseInt(portInput.value, 10)
-      if (!name || !server || !Number.isInteger(port) || port < 1 || port > 65535) return null
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        return { ok: false, error: t.nodes.invalidPort, field: portInput }
+      }
+      const p = typeSelect.value as ProxyProtocol
+      const hideUdp = p === 'hysteria2' || p === 'tuic' || p === 'wireguard' || p === 'http'
       return {
-        id: existing?.id ?? generateId(),
-        name,
-        server,
-        port,
-        enabled: existing?.enabled ?? true,
-        udp: udpCheck.input.checked,
+        ok: true,
+        base: {
+          id: existing?.id ?? generateId(),
+          name,
+          server,
+          port,
+          enabled: existing?.enabled ?? true,
+          ...(hideUdp ? {} : { udp: udpCheck.input.checked }),
+        },
       }
     }
 
@@ -564,14 +950,45 @@ export const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | nul
       existing,
       dynamicFields,
       readBase,
+      ids,
     )
+    syncUdpVisibility()
+
     typeSelect.addEventListener('change', () => {
+      clearValidation()
+      syncUdpVisibility()
       collect = buildProtocolFields(
         typeSelect.value as ProxyProtocol,
         existing,
         dynamicFields,
         readBase,
+        ids,
       )
+    })
+
+    const submit = () => {
+      clearValidation()
+      const res = collect()
+      if (!res.ok) {
+        errEl.hidden = false
+        errEl.textContent = res.error
+        if (res.field) {
+          res.field.classList.add('is-invalid')
+          res.field.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          res.field.focus()
+        }
+        return
+      }
+      finish(res.node)
+    }
+
+    form.addEventListener('input', clearValidation)
+    form.addEventListener('change', clearValidation)
+    form.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && !(e.target instanceof HTMLTextAreaElement)) {
+        e.preventDefault()
+        submit()
+      }
     })
 
     const cancelBtn = document.createElement('button')
@@ -584,15 +1001,7 @@ export const showNodeFormModal = (existing?: ProxyNode): Promise<ProxyNode | nul
     okBtn.type = 'button'
     okBtn.className = 'btn btn-primary'
     okBtn.textContent = t.nodes.saveNode
-    okBtn.addEventListener('click', () => {
-      const node = collect()
-      if (!node) {
-        errEl.hidden = false
-        errEl.textContent = t.nodes.requiredError
-        return
-      }
-      finish(node)
-    })
+    okBtn.addEventListener('click', submit)
 
     modal.footer.append(cancelBtn, okBtn)
     nameInput.focus()

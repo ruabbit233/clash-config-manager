@@ -1,5 +1,5 @@
 import { AI_PROXY_DOMAINS, DEFAULT_SINGBOX_MIRROR } from '@shared/schema'
-import type { CustomRule, ProxyNode, SubscriptionConfig } from '../types'
+import type { CustomRule, ProxyNode, SubscriptionConfig, WireguardNode } from '../types'
 import { dedupeNodeNames } from './shared'
 
 const AUTO_GROUP_TAG = '自动选择'
@@ -15,6 +15,11 @@ const isIpLiteral = (host: string): boolean => {
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)) return true
   if (clean.includes(':')) return true
   return false
+}
+
+const ensureCidr = (addr: string, defaultPrefix: number): string => {
+  const clean = addr.trim()
+  return clean.includes('/') ? clean : `${clean}/${defaultPrefix}`
 }
 
 const parseBandwidthMbps = (raw?: string): number | undefined => {
@@ -87,17 +92,64 @@ const buildTransportBlock = (node: ProxyNode): Record<string, unknown> | undefin
     return { type: 'grpc', service_name: node.grpcServiceName }
   }
 
-  if (node.network === 'httpupgrade' && (node.type === 'vless' || node.type === 'vmess')) {
+  if (node.network === 'httpupgrade') {
     const transport: Record<string, unknown> = { type: 'httpupgrade' }
     if (node.httpUpgradePath) transport.path = node.httpUpgradePath
     if (node.httpUpgradeHost) transport.host = node.httpUpgradeHost
     return transport
   }
 
+  if (node.network === 'xhttp') {
+    const transport: Record<string, unknown> = { type: 'xhttp' }
+    if (node.xhttpPath) transport.path = node.xhttpPath
+    if (node.xhttpHost) transport.host = node.xhttpHost
+    if (node.xhttpMode) transport.mode = node.xhttpMode
+    return transport
+  }
+
+  if (node.network === 'h2') {
+    const transport: Record<string, unknown> = { type: 'http' }
+    if (node.h2Path) transport.path = node.h2Path
+    if (node.h2Host) {
+      const hosts = node.h2Host
+        .split(',')
+        .map((h) => h.trim())
+        .filter((h) => h.length > 0)
+      if (hosts.length > 0) transport.host = hosts
+    }
+    return transport
+  }
+
   return undefined
 }
 
-const serializeSingboxOutbound = (tag: string, node: ProxyNode): Record<string, unknown> => {
+const serializeWireguardEndpoint = (tag: string, node: WireguardNode): Record<string, unknown> => {
+  const address: string[] = [ensureCidr(node.ip, 32)]
+  if (node.ipv6) address.push(ensureCidr(node.ipv6, 128))
+  const peer: Record<string, unknown> = {
+    address: node.server,
+    port: node.port,
+    public_key: node.publicKey,
+    allowed_ips: ['0.0.0.0/0', '::/0'],
+  }
+  if (node.preSharedKey) peer.pre_shared_key = node.preSharedKey
+  if (node.reserved?.length) peer.reserved = [...node.reserved]
+
+  const endpoint: Record<string, unknown> = {
+    type: 'wireguard',
+    tag,
+    address,
+    private_key: node.privateKey,
+    peers: [peer],
+  }
+  if (node.mtu !== undefined) endpoint.mtu = node.mtu
+  return endpoint
+}
+
+const serializeSingboxOutbound = (
+  tag: string,
+  node: Exclude<ProxyNode, WireguardNode>,
+): Record<string, unknown> => {
   switch (node.type) {
     case 'vless': {
       const out: Record<string, unknown> = {
@@ -233,6 +285,66 @@ const serializeSingboxOutbound = (tag: string, node: ProxyNode): Record<string, 
       if (node.reduceRtt !== undefined) out.zero_rtt_handshake = node.reduceRtt
       return out
     }
+
+    case 'anytls': {
+      const out: Record<string, unknown> = {
+        type: 'anytls',
+        tag,
+        server: node.server,
+        server_port: node.port,
+        password: node.password,
+        tls: buildTlsBlock({
+          enabled: true,
+          serverName: node.sni,
+          insecure: node.skipCertVerify,
+          alpn: node.alpn,
+          fingerprint: node.clientFingerprint,
+        }),
+      }
+      if (node.idleSessionCheckInterval !== undefined) {
+        out.idle_session_check_interval = `${node.idleSessionCheckInterval}s`
+      }
+      if (node.idleSessionTimeout !== undefined) {
+        out.idle_session_timeout = `${node.idleSessionTimeout}s`
+      }
+      if (node.minIdleSession !== undefined) {
+        out.min_idle_session = node.minIdleSession
+      }
+      return out
+    }
+
+    case 'socks5': {
+      const out: Record<string, unknown> = {
+        type: 'socks',
+        tag,
+        server: node.server,
+        server_port: node.port,
+        version: '5',
+      }
+      if (node.username) out.username = node.username
+      if (node.password) out.password = node.password
+      if (node.udp === false) out.network = 'tcp'
+      return out
+    }
+
+    case 'http': {
+      const out: Record<string, unknown> = {
+        type: 'http',
+        tag,
+        server: node.server,
+        server_port: node.port,
+      }
+      if (node.username) out.username = node.username
+      if (node.password) out.password = node.password
+      if (node.tls) {
+        out.tls = buildTlsBlock({
+          enabled: true,
+          serverName: node.sni,
+          insecure: node.skipCertVerify,
+        })
+      }
+      return out
+    }
   }
 }
 
@@ -364,6 +476,7 @@ export const renderSingboxJson = (config: SubscriptionConfig): string => {
 
   const selectorMembers: string[] = []
   const outbounds: Array<Record<string, unknown>> = []
+  const endpoints: Array<Record<string, unknown>> = []
 
   if (hasNodes) {
     if (config.settings.enableAutoSelect) {
@@ -393,7 +506,11 @@ export const renderSingboxJson = (config: SubscriptionConfig): string => {
   }
 
   for (const { name, node } of namedNodes) {
-    outbounds.push(serializeSingboxOutbound(name, node))
+    if (node.type === 'wireguard') {
+      endpoints.push(serializeWireguardEndpoint(name, node))
+    } else {
+      outbounds.push(serializeSingboxOutbound(name, node))
+    }
   }
 
   // Note: sing-box 1.13 removed legacy `block` and `dns` special outbounds.
@@ -572,7 +689,7 @@ export const renderSingboxJson = (config: SubscriptionConfig): string => {
     }
   }
 
-  const output = {
+  const output: Record<string, unknown> = {
     log: {
       level: 'info',
       timestamp: true,
@@ -585,10 +702,15 @@ export const renderSingboxJson = (config: SubscriptionConfig): string => {
       independent_cache: true,
     },
     inbounds,
-    outbounds,
-    route,
-    experimental,
   }
+
+  if (endpoints.length > 0) {
+    output.endpoints = endpoints
+  }
+
+  output.outbounds = outbounds
+  output.route = route
+  output.experimental = experimental
 
   return JSON.stringify(output, null, 2)
 }

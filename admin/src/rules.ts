@@ -1280,6 +1280,7 @@ export function createRulesPage(): Page {
 
       keyHandler = (e: KeyboardEvent) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          if (document.querySelector('.modal-overlay')) return
           e.preventDefault()
           void save()
         }

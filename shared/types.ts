@@ -28,9 +28,19 @@ export interface Subscription {
   createdAt: string
 }
 
-export type ProxyProtocol = 'vless' | 'ss' | 'trojan' | 'vmess' | 'hysteria2' | 'tuic'
+export type ProxyProtocol =
+  | 'vless'
+  | 'ss'
+  | 'trojan'
+  | 'vmess'
+  | 'hysteria2'
+  | 'tuic'
+  | 'anytls'
+  | 'wireguard'
+  | 'socks5'
+  | 'http'
 
-export type TransportNetwork = 'tcp' | 'ws' | 'grpc' | 'httpupgrade'
+export type TransportNetwork = 'tcp' | 'ws' | 'grpc' | 'httpupgrade' | 'xhttp' | 'h2'
 
 export type SubscriptionTarget = 'clash' | 'singbox' | 'uri'
 
@@ -65,6 +75,12 @@ export interface VlessNode extends BaseProxyNode {
   grpcServiceName?: string
   httpUpgradePath?: string
   httpUpgradeHost?: string
+  xhttpPath?: string
+  xhttpHost?: string
+  xhttpMode?: string
+  xhttpExtra?: string
+  h2Path?: string
+  h2Host?: string
   packetEncoding?: string
 }
 
@@ -79,7 +95,7 @@ export interface ShadowsocksNode extends BaseProxyNode {
 export interface TrojanNode extends BaseProxyNode {
   type: 'trojan'
   password: string
-  network: Exclude<TransportNetwork, 'httpupgrade'>
+  network: TransportNetwork
   sni?: string
   skipCertVerify?: boolean
   clientFingerprint?: string
@@ -87,6 +103,14 @@ export interface TrojanNode extends BaseProxyNode {
   wsPath?: string
   wsHost?: string
   grpcServiceName?: string
+  httpUpgradePath?: string
+  httpUpgradeHost?: string
+  xhttpPath?: string
+  xhttpHost?: string
+  xhttpMode?: string
+  xhttpExtra?: string
+  h2Path?: string
+  h2Host?: string
 }
 
 export interface VmessNode extends BaseProxyNode {
@@ -105,6 +129,12 @@ export interface VmessNode extends BaseProxyNode {
   grpcServiceName?: string
   httpUpgradePath?: string
   httpUpgradeHost?: string
+  xhttpPath?: string
+  xhttpHost?: string
+  xhttpMode?: string
+  xhttpExtra?: string
+  h2Path?: string
+  h2Host?: string
 }
 
 export interface Hysteria2Node extends BaseProxyNode {
@@ -132,6 +162,47 @@ export interface TuicNode extends BaseProxyNode {
   reduceRtt?: boolean
 }
 
+export interface AnytlsNode extends BaseProxyNode {
+  type: 'anytls'
+  password: string
+  sni?: string
+  skipCertVerify?: boolean
+  clientFingerprint?: string
+  alpn?: string[]
+  idleSessionCheckInterval?: number
+  idleSessionTimeout?: number
+  minIdleSession?: number
+}
+
+export interface WireguardNode extends BaseProxyNode {
+  type: 'wireguard'
+  privateKey: string
+  publicKey: string
+  ip: string
+  ipv6?: string
+  preSharedKey?: string
+  reserved?: number[]
+  mtu?: number
+}
+
+export interface Socks5Node extends BaseProxyNode {
+  type: 'socks5'
+  username?: string
+  password?: string
+  tls?: boolean
+  sni?: string
+  skipCertVerify?: boolean
+}
+
+export interface HttpProxyNode extends BaseProxyNode {
+  type: 'http'
+  username?: string
+  password?: string
+  tls?: boolean
+  sni?: string
+  skipCertVerify?: boolean
+}
+
 export type ProxyNode =
   | VlessNode
   | ShadowsocksNode
@@ -139,6 +210,10 @@ export type ProxyNode =
   | VmessNode
   | Hysteria2Node
   | TuicNode
+  | AnytlsNode
+  | WireguardNode
+  | Socks5Node
+  | HttpProxyNode
 
 export type CustomRuleType =
   | 'DOMAIN'

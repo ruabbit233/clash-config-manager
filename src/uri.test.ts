@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   encodeBase64Utf8,
+  getNodeDuplicateKey,
   importNodesFromText,
   parseProxyUri,
   serializeNodesToBase64,
@@ -240,6 +241,171 @@ describe('proxy URI codec', () => {
       encryption: 'mlkem768x25519plus.native.1rtt.testkey',
       supportX25519Mlkem768: true,
     })
+  })
+
+  it('parses and round-trips VLESS XHTTP (and splithttp alias) and H2', () => {
+    const xhttpUri =
+      'vless://11111111-1111-1111-1111-111111111111@xhttp.example.com:443?encryption=none&type=splithttp&security=tls&sni=xhttp.example.com&host=cdn.example.com&path=%2Fxh&mode=stream-one&extra=%7B%22xPaddingBytes%22%3A%22100-500%22%7D#XHTTP'
+    const xhttpNode = parseProxyUri(xhttpUri)
+    expect(xhttpNode).toMatchObject({
+      type: 'vless',
+      name: 'XHTTP',
+      network: 'xhttp',
+      xhttpPath: '/xh',
+      xhttpHost: 'cdn.example.com',
+      xhttpMode: 'stream-one',
+      xhttpExtra: '{"xPaddingBytes":"100-500"}',
+    })
+    if (xhttpNode) {
+      const serialized = serializeProxyUri(xhttpNode)
+      expect(serialized).toContain('type=xhttp')
+      expect(serialized).toContain('mode=stream-one')
+      expect(parseProxyUri(serialized)).toMatchObject({
+        type: 'vless',
+        network: 'xhttp',
+        xhttpPath: '/xh',
+        xhttpHost: 'cdn.example.com',
+        xhttpMode: 'stream-one',
+        xhttpExtra: '{"xPaddingBytes":"100-500"}',
+      })
+    }
+
+    const h2Uri =
+      'trojan://pw@h2.example.com:443?type=h2&sni=h2.example.com&path=%2Fh2&host=a.example.com%2Cb.example.com#Trojan-H2'
+    const h2Node = parseProxyUri(h2Uri)
+    expect(h2Node).toMatchObject({
+      type: 'trojan',
+      network: 'h2',
+      h2Path: '/h2',
+      h2Host: 'a.example.com,b.example.com',
+    })
+    if (h2Node) {
+      expect(parseProxyUri(serializeProxyUri(h2Node))).toMatchObject({
+        type: 'trojan',
+        network: 'h2',
+        h2Path: '/h2',
+      })
+    }
+  })
+
+  it('parses and round-trips AnyTLS, WireGuard, SOCKS5, and HTTP/HTTPS proxies', () => {
+    const anytls = parseProxyUri(
+      'anytls://any-pass@any.example.com:8443?sni=any.example.com&fp=chrome&alpn=h2%2Chttp%2F1.1&insecure=1#AnyTLS-HK',
+    )
+    expect(anytls).toMatchObject({
+      type: 'anytls',
+      name: 'AnyTLS-HK',
+      server: 'any.example.com',
+      port: 8443,
+      password: 'any-pass',
+      sni: 'any.example.com',
+      clientFingerprint: 'chrome',
+      alpn: ['h2', 'http/1.1'],
+      skipCertVerify: true,
+    })
+    if (anytls) {
+      expect(parseProxyUri(serializeProxyUri(anytls))).toMatchObject({
+        type: 'anytls',
+        password: 'any-pass',
+        sni: 'any.example.com',
+      })
+    }
+
+    const wg = parseProxyUri(
+      'wireguard://priv+key/with==@162.159.192.1:2408?publickey=pub+key/123=&address=172.16.0.2/32,2606:4700::1/128&presharedkey=psk123&reserved=12,34,56&mtu=1280#WARP',
+    )
+    expect(wg).toMatchObject({
+      type: 'wireguard',
+      name: 'WARP',
+      server: '162.159.192.1',
+      port: 2408,
+      privateKey: 'priv+key/with==',
+      publicKey: 'pub+key/123=',
+      ip: '172.16.0.2/32',
+      ipv6: '2606:4700::1/128',
+      preSharedKey: 'psk123',
+      reserved: [12, 34, 56],
+      mtu: 1280,
+    })
+    if (wg) {
+      expect(parseProxyUri(serializeProxyUri(wg))).toMatchObject({
+        type: 'wireguard',
+        privateKey: 'priv+key/with==',
+        publicKey: 'pub+key/123=',
+        reserved: [12, 34, 56],
+        mtu: 1280,
+      })
+    }
+
+    const socksCreds = encodeBase64Utf8('alice:bob123').replace(/=+$/, '')
+    const socks = parseProxyUri(`socks://${socksCreds}@socks.example.com:1080#Socks-B64`)
+    expect(socks).toMatchObject({
+      type: 'socks5',
+      name: 'Socks-B64',
+      server: 'socks.example.com',
+      port: 1080,
+      username: 'alice',
+      password: 'bob123',
+    })
+    if (socks) {
+      expect(parseProxyUri(serializeProxyUri(socks))).toMatchObject({
+        type: 'socks5',
+        username: 'alice',
+        password: 'bob123',
+      })
+    }
+
+    const httpProxy = parseProxyUri(
+      'https://user:pass@proxy.example.com:8443?sni=p.example.com#HTTPS-Proxy',
+    )
+    expect(httpProxy).toMatchObject({
+      type: 'http',
+      name: 'HTTPS-Proxy',
+      server: 'proxy.example.com',
+      port: 8443,
+      username: 'user',
+      password: 'pass',
+      tls: true,
+      sni: 'p.example.com',
+    })
+    if (httpProxy) {
+      expect(parseProxyUri(serializeProxyUri(httpProxy))).toMatchObject({
+        type: 'http',
+        tls: true,
+        username: 'user',
+        password: 'pass',
+      })
+    }
+    expect(parseProxyUri('https://example.com')).toBeNull()
+  })
+
+  it('round-trips Hysteria2 upmbps/downmbps, handles wrapped base64 imports, and dedupes keys', () => {
+    const hy2 = parseProxyUri('hy2://secret@hy.example.com:8443?upmbps=50&downmbps=200#HY2-BW')
+    expect(hy2).toMatchObject({
+      type: 'hysteria2',
+      up: '50 Mbps',
+      down: '200 Mbps',
+    })
+    if (hy2) {
+      const serialized = serializeProxyUri(hy2)
+      expect(serialized).toContain('upmbps=50')
+      expect(serialized).toContain('downmbps=200')
+    }
+
+    const raw = serializeNodesToBase64([
+      parseProxyUri('trojan://pw1@a.example.com:443#NodeA')!,
+      parseProxyUri('anytls://pw2@b.example.com:443#NodeB')!,
+    ])
+    const wrapped = raw.replace(/(.{16})/g, '$1\n')
+    const imported = importNodesFromText(wrapped)
+    expect(imported.errors).toEqual([])
+    expect(imported.nodes).toHaveLength(2)
+
+    const a1 = parseProxyUri('vless://uuid-1@1.2.3.4:443?type=xhttp&path=%2Fa&mode=auto#Name1')!
+    const a2 = parseProxyUri('vless://uuid-1@1.2.3.4:443?type=xhttp&path=%2Fa&mode=auto#Name2')!
+    const b1 = parseProxyUri('vless://uuid-1@1.2.3.4:443?type=xhttp&path=%2Fb&mode=auto#Name3')!
+    expect(getNodeDuplicateKey(a1)).toBe(getNodeDuplicateKey(a2))
+    expect(getNodeDuplicateKey(a1)).not.toBe(getNodeDuplicateKey(b1))
   })
 
   it('rejects non-URI input cleanly', () => {

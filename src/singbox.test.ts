@@ -261,4 +261,158 @@ describe('sing-box 1.13+ renderer', () => {
     ).toBe(true)
     expect(sbDoc.dns.servers.some((s) => s.type === 'fakeip')).toBe(false)
   })
+
+  it('renders xhttp, h2, trojan httpupgrade, anytls, socks5, http, and wireguard endpoints', () => {
+    const config = createDefaultSubscriptionConfig()
+    config.nodes = [
+      {
+        id: 'n-xh',
+        name: 'VLESS XHTTP',
+        type: 'vless',
+        server: 'xh.example.com',
+        port: 443,
+        enabled: true,
+        uuid: 'u1',
+        network: 'xhttp',
+        tls: true,
+        xhttpPath: '/xh',
+        xhttpHost: 'cdn.example.com',
+        xhttpMode: 'packet-up',
+      },
+      {
+        id: 'n-tr-hu',
+        name: 'Trojan HU',
+        type: 'trojan',
+        server: 'tr.example.com',
+        port: 443,
+        enabled: true,
+        password: 'pw',
+        network: 'httpupgrade',
+        httpUpgradePath: '/hu',
+        httpUpgradeHost: 'tr.example.com',
+      },
+      {
+        id: 'n-h2',
+        name: 'VMess H2',
+        type: 'vmess',
+        server: 'vm.example.com',
+        port: 443,
+        enabled: true,
+        uuid: 'u2',
+        alterId: 0,
+        cipher: 'auto',
+        network: 'h2',
+        tls: true,
+        h2Path: '/h2',
+        h2Host: 'a.example.com,b.example.com',
+      },
+      {
+        id: 'n-any',
+        name: 'AnyTLS Node',
+        type: 'anytls',
+        server: 'any.example.com',
+        port: 443,
+        enabled: true,
+        password: 'apw',
+        sni: 'any.example.com',
+        idleSessionCheckInterval: 30,
+        idleSessionTimeout: 60,
+        minIdleSession: 2,
+      },
+      {
+        id: 'n-wg',
+        name: 'WG Endpoint',
+        type: 'wireguard',
+        server: '162.159.192.1',
+        port: 2408,
+        enabled: true,
+        privateKey: 'priv',
+        publicKey: 'pub',
+        ip: '172.16.0.2',
+        ipv6: '2606:4700::1',
+        reserved: [1, 2, 3],
+        mtu: 1280,
+      },
+      {
+        id: 'n-socks',
+        name: 'SOCKS Node',
+        type: 'socks5',
+        server: 's.example.com',
+        port: 1080,
+        enabled: true,
+        username: 'u',
+        password: 'p',
+        udp: false,
+      },
+      {
+        id: 'n-http',
+        name: 'HTTP Node',
+        type: 'http',
+        server: 'p.example.com',
+        port: 8443,
+        enabled: true,
+        tls: true,
+        sni: 'p.example.com',
+      },
+    ]
+
+    const doc = JSON.parse(renderSingboxJson(config)) as {
+      endpoints?: Array<Record<string, unknown>>
+      outbounds: Array<Record<string, unknown>>
+    }
+
+    const byTag = new Map(doc.outbounds.map((o) => [o.tag as string, o]))
+    expect(byTag.get('VLESS XHTTP')).toMatchObject({
+      type: 'vless',
+      transport: { type: 'xhttp', path: '/xh', host: 'cdn.example.com', mode: 'packet-up' },
+    })
+    expect(byTag.get('Trojan HU')).toMatchObject({
+      type: 'trojan',
+      transport: { type: 'httpupgrade', path: '/hu', host: 'tr.example.com' },
+    })
+    expect(byTag.get('VMess H2')).toMatchObject({
+      type: 'vmess',
+      transport: { type: 'http', path: '/h2', host: ['a.example.com', 'b.example.com'] },
+    })
+    expect(byTag.get('AnyTLS Node')).toMatchObject({
+      type: 'anytls',
+      password: 'apw',
+      idle_session_check_interval: '30s',
+      idle_session_timeout: '60s',
+      min_idle_session: 2,
+    })
+    expect(byTag.get('SOCKS Node')).toMatchObject({
+      type: 'socks',
+      version: '5',
+      username: 'u',
+      password: 'p',
+      network: 'tcp',
+    })
+    expect(byTag.get('HTTP Node')).toMatchObject({
+      type: 'http',
+      tls: { enabled: true, server_name: 'p.example.com' },
+    })
+
+    // WireGuard must be in top-level endpoints, NOT outbounds, and referenced by selector
+    expect(byTag.has('WG Endpoint')).toBe(false)
+    expect(doc.endpoints).toHaveLength(1)
+    expect(doc.endpoints?.[0]).toMatchObject({
+      type: 'wireguard',
+      tag: 'WG Endpoint',
+      address: ['172.16.0.2/32', '2606:4700::1/128'],
+      private_key: 'priv',
+      mtu: 1280,
+      peers: [
+        {
+          address: '162.159.192.1',
+          port: 2408,
+          public_key: 'pub',
+          reserved: [1, 2, 3],
+          allowed_ips: ['0.0.0.0/0', '::/0'],
+        },
+      ],
+    })
+    const selector = doc.outbounds.find((o) => o.type === 'selector') as { outbounds: string[] }
+    expect(selector.outbounds).toContain('WG Endpoint')
+  })
 })
