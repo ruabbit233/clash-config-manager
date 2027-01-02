@@ -1,8 +1,14 @@
 import type { Context } from 'hono'
+import {
+  buildContentDisposition,
+  extractContentDispositionDisplayName,
+  normalizeOutgoingHeader,
+  normalizeProfileTitleValue,
+} from '@shared/headers'
 import { parseStoredConfig } from '@shared/schema'
 import { renderSubscription } from '../converter'
 import { detectTargetFromUserAgent, parseExplicitTarget } from '../converter/detect'
-import { getCurrent, getHeaders } from '../storage'
+import { getCurrent, getHeaders, getSubscription } from '../storage'
 import { AUTH_CONFIG, HEADER_CONFIG } from '../types'
 import type { Env } from '../types'
 
@@ -64,16 +70,52 @@ export const createSubscriptionResponse = async (
     headers.set('Last-Modified', new Date(current.updatedAt).toUTCString())
   }
 
+  const [customHeaders, subMeta] = await Promise.all([
+    getHeaders(c.env.KV, subscription),
+    subscription ? getSubscription(c.env.KV, subscription) : Promise.resolve(null),
+  ])
+
+  const baseName = subscription
+    ? subscription
+    : HEADER_CONFIG.DOWNLOAD_FILENAME.replace(/\.yaml$/i, '')
+  const asciiFallback = asDownload
+    ? `${baseName}.${rendered.extension}`
+    : subscription || 'subscription'
+
   if (asDownload) {
-    const baseName = subscription
-      ? subscription
-      : HEADER_CONFIG.DOWNLOAD_FILENAME.replace(/\.yaml$/i, '')
-    headers.set('Content-Disposition', `attachment; filename="${baseName}.${rendered.extension}"`)
+    if (subMeta?.name && subMeta.name !== baseName) {
+      headers.set(
+        'Content-Disposition',
+        buildContentDisposition(
+          `${subMeta.name}.${rendered.extension}`,
+          `${baseName}.${rendered.extension}`,
+        ),
+      )
+    } else {
+      headers.set('Content-Disposition', `attachment; filename="${baseName}.${rendered.extension}"`)
+    }
+  } else if (subMeta?.name) {
+    headers.set('Content-Disposition', buildContentDisposition(subMeta.name, asciiFallback))
+    headers.set('profile-title', normalizeProfileTitleValue(subMeta.name))
   }
 
-  const customHeaders = await getHeaders(c.env.KV, subscription)
+  let hasCustomProfileTitle = false
+  let customContentDisposition: string | null = null
+
   for (const [name, value] of Object.entries(customHeaders)) {
-    headers.set(name, String(value))
+    const lower = name.toLowerCase()
+    const normalized = normalizeOutgoingHeader(name, String(value), asciiFallback)
+    if (!normalized) continue
+    headers.set(name, normalized)
+    if (lower === 'profile-title') hasCustomProfileTitle = true
+    if (lower === 'content-disposition') customContentDisposition = String(value)
+  }
+
+  if (customContentDisposition && !hasCustomProfileTitle) {
+    const extracted = extractContentDispositionDisplayName(customContentDisposition)
+    if (extracted) {
+      headers.set('profile-title', normalizeProfileTitleValue(extracted))
+    }
   }
 
   return new Response(rendered.body, {

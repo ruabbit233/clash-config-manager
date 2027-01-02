@@ -29,6 +29,10 @@ headerRoutes.put('/', async (c) => {
       return c.json({ error: `Invalid header value for: ${name}` }, 400)
     }
 
+    if (/[\r\n]/.test(value)) {
+      return c.json({ error: `Header value cannot contain newline characters: ${name}` }, 400)
+    }
+
     if (value.length > HEADER_CONFIG.MAX_HEADER_VALUE_LENGTH) {
       return c.json(
         {

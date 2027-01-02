@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
+import {
+  extractContentDispositionDisplayName,
+  extractProfileTitleDisplayName,
+} from '@shared/headers'
 import { createDefaultSubscriptionConfig } from '@shared/schema'
 import { decodeBase64Utf8 } from '@shared/uri'
 import app from './index'
@@ -495,5 +499,41 @@ describe('named subscriptions', () => {
     expect(body.target).toBe('uri')
     expect(body.rawUriText).toContain('trojan://secret@example.com:443?type=tcp&security=tls#Node1')
     expect(decodeBase64Utf8(body.content)).toBe(body.rawUriText)
+  })
+
+  it('encodes Chinese Content-Disposition and syncs profile-title for clients', async () => {
+    await create('家庭订阅', 'rabbit')
+    await save('rabbit', makeConfig('PROXY', 'Node1'))
+
+    // Default Chinese display name from subscription metadata
+    const defaultRes = await request('/bus/rabbit', 'GET', undefined, false)
+    expect(defaultRes.status).toBe(200)
+    const defaultCd = defaultRes.headers.get('Content-Disposition') ?? ''
+    const defaultTitle = defaultRes.headers.get('profile-title') ?? ''
+    expect(defaultCd).toContain("filename*=UTF-8''")
+    expect(extractContentDispositionDisplayName(defaultCd)).toBe('家庭订阅')
+    expect(defaultTitle.startsWith('base64:')).toBe(true)
+    expect(extractProfileTitleDisplayName(defaultTitle)).toBe('家庭订阅')
+
+    // Reject CRLF in header values
+    const badRes = await request('/api/subscriptions/rabbit/headers', 'PUT', {
+      'Content-Disposition': '兔小兔\r\nX-Evil: 1',
+    })
+    expect(badRes.status).toBe(400)
+
+    // Saving plain Chinese directly in Content-Disposition works and auto-syncs profile-title
+    const putRes = await request('/api/subscriptions/rabbit/headers', 'PUT', {
+      'Content-Disposition': '兔小兔的私人订阅',
+    })
+    expect(putRes.status).toBe(200)
+
+    const subRes = await request('/bus/rabbit', 'GET', undefined, false)
+    expect(subRes.status).toBe(200)
+    const cd = subRes.headers.get('Content-Disposition') ?? ''
+    const title = subRes.headers.get('profile-title') ?? ''
+    expect(cd).toContain('filename="rabbit"')
+    expect(cd).toContain("filename*=UTF-8''")
+    expect(extractContentDispositionDisplayName(cd)).toBe('兔小兔的私人订阅')
+    expect(extractProfileTitleDisplayName(title)).toBe('兔小兔的私人订阅')
   })
 })
